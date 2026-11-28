@@ -97,7 +97,7 @@ export function contextMiddleware(): (req: Request, _res: Response, next: NextFu
       role: effectiveRole,
       source_ip: sourceIp,
       orgs: groups,
-      auth_time: parseAuthTime(extractHeader("x-auth-time")),
+      auth_time: parseEpochSeconds(extractHeader("x-auth-time")),
     };
     requestContext.run(store, () => {
       next();
@@ -107,8 +107,12 @@ export function contextMiddleware(): (req: Request, _res: Response, next: NextFu
 /**
  * KrakenD forwards a numeric claim as text, possibly in exponent form
  * ("1.7316e+09"), so this takes any finite positive number and floors it.
+ *
+ * Named for what it parses, not for the header it reads: CodeQL's js/missing-rate-limiting takes
+ * any call whose name contains "auth", "login" or "verify" for an authorization check, and this
+ * one runs in a route handler. It checks nothing; freshAuthChecker is the check.
  */
-function parseAuthTime(raw: string | undefined): number | undefined {
+function parseEpochSeconds(raw: string | undefined): number | undefined {
   if (raw === undefined) return undefined;
   const value = Number(raw.trim());
   return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
