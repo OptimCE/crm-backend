@@ -135,14 +135,21 @@ export function documentItem(d: Document, file: string | null): Record<string, u
   };
 }
 
-/** An operation with its municipalities and the keys it applied, as the operation screen shows it. */
+/**
+ * An operation with its municipalities, its territory and the keys it applied, as the operation
+ * screen shows it. `districts`, `proximity_basis` and `building_address` exist since contract 1.1.
+ */
 export function sharingOperation(o: SharingOperation): Record<string, unknown> {
+  const links = [...(o.municipalities ?? [])].sort((a, b) => a.nis_code - b.nis_code);
   return {
     id: o.id,
     name: o.name,
     type: o.type,
     is_public: o.is_public,
-    municipalities: (o.municipalities ?? []).map((m) => m.nis_code).sort((a, b) => a - b),
+    municipalities: links.map((m) => m.nis_code),
+    districts: links.filter((m) => (m.districts ?? []).length > 0).map((m) => ({ nis_code: m.nis_code, names: m.districts })),
+    proximity_basis: o.proximity_basis ?? null,
+    building_address: address(o.building_address),
     keys: (o.keys ?? []).map((k) => ({
       id: k.id,
       allocation_key: ref(k.allocation_key as unknown as Ref),

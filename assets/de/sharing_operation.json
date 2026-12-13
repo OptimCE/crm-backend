@@ -51,6 +51,11 @@
     "meter_not_part_of_sharing": "Der Zähler ist derzeit nicht Teil der Teilungsoperation",
     "database_add": "Beim Aktualisieren der Zählerinformationen in der Datenbank ist ein Fehler aufgetreten"
   },
+  "territory": {
+    "building_single_municipality": "Eine Teilung innerhalb eines Gebäudes umfasst nur eine Gemeinde",
+    "proximity_basis_required": "Eine CER umfasst nur eine Gemeinde, es sei denn, die Regelung sieht einen Grund vor: Geben Sie an, ob die Teilnehmer hinter demselben Hochspannungsumspannwerk liegen, ob sich eine Anlage über mehrere Gemeinden erstreckt oder ob eine Windkraftanlage weniger als 9 km von einer Nachbargemeinde entfernt ist",
+    "districts_unknown_municipality": "Es wurden Viertel für eine Gemeinde angegeben, die die Operation nicht umfasst"
+  },
   "get_sharing_operation_consumption": {
     "no_consumption_found": "Kein Verbrauch zwischen diesen beiden Daten gefunden"
   },
@@ -76,7 +81,8 @@
     "wrong_type": {
       "sharing_operation_type": "Das Feld '{{field}}' muss vom Typ 'SharingOperationType' sein",
       "sharing_key_status": "Das Feld '{{field}}' muss vom Typ 'SharingKeyStatus' sein",
-      "meter_data_status": "Das Feld '{{field}}' muss vom Typ 'MeterDataStatus' sein"
+      "meter_data_status": "Das Feld '{{field}}' muss vom Typ 'MeterDataStatus' sein",
+      "proximity_basis": "Das Feld '{{field}}' muss vom Typ 'ProximityBasis' sein"
     },
     "add_consumption_data": {
       "file_too_big": "Die Datei ist zu groß (maximal 5 MB)",
@@ -84,6 +90,10 @@
     },
     "patch_meter_to_sharing_operation": {
       "status_out_of_range": "Der Wert des Feldes '{{field}}' muss 1, 3 oder 4 sein"
+    },
+    "territory": {
+      "district_too_long": "Ein Viertelname darf nicht länger als 100 Zeichen sein",
+      "too_many_districts": "Eine Gemeinde kann nicht mehr als 20 Viertel haben"
     }
   }
 }

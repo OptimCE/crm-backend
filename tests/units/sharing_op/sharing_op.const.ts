@@ -7,7 +7,7 @@ import {
   toSharingOperationConsumptions,
 } from "../../../src/modules/sharing_operations/shared/to_dto.js";
 import { SHARING_OPERATION_ERRORS } from "../../../src/modules/sharing_operations/shared/sharing_operation.errors.js";
-import { SharingKeyStatus, SharingOperationType } from "../../../src/modules/sharing_operations/shared/sharing_operation.types.js";
+import { ProximityBasis, SharingKeyStatus, SharingOperationType } from "../../../src/modules/sharing_operations/shared/sharing_operation.types.js";
 import { MeterDataStatus } from "../../../src/modules/meters/shared/meter.types.js";
 import { ORGS_ADMIN } from "../../utils/shared.consts.js";
 import { KEY_ERRORS } from "../../../src/modules/keys/shared/key.errors.js";
@@ -27,9 +27,29 @@ export const mockSharingOperationEntity: SharingOperation = {
   community: mockCommunity as Community,
   keys: [],
   municipalities: [],
+  proximity_basis: null,
+  id_building_address: null,
+  building_address: null,
 };
 
-const mockMunicipalityLink = { id_sharing_operation: 1, nis_code: 11001 } as unknown as SharingOperation["municipalities"][number];
+const mockMunicipalityLink = { id_sharing_operation: 1, nis_code: 11001, districts: [] } as unknown as SharingOperation["municipalities"][number];
+const mockSecondMunicipalityLink = {
+  id_sharing_operation: 1,
+  nis_code: 11002,
+  districts: [],
+} as unknown as SharingOperation["municipalities"][number];
+/** A CEC over two communes: switching it to a building or a CER must respect the territory rule. */
+export const mockCecOverTwoMunicipalities: SharingOperation = {
+  ...mockSharingOperationEntity,
+  type: SharingOperationType.CEC,
+  municipalities: [mockMunicipalityLink, mockSecondMunicipalityLink],
+};
+/** A building over two communes, created before the territory rule existed. */
+export const mockLegacyBuildingOverTwoMunicipalities: SharingOperation = {
+  ...mockSharingOperationEntity,
+  municipalities: [mockMunicipalityLink, mockSecondMunicipalityLink],
+};
+const twoMunicipalities = jest.fn(() => Promise.resolve([{ nis_code: 11001 }, { nis_code: 11002 }]));
 export const mockSharingOperationPublicWithMuni: SharingOperation = {
   ...mockSharingOperationEntity,
   is_public: true,
@@ -260,6 +280,91 @@ export const testCasesCreate = [
         findManyByNisCodes: jest.fn(() => Promise.resolve([{ nis_code: 11001 }])),
       },
     },
+  },
+];
+
+// 5b. Create — territory rule (shared/territory.ts)
+export const testCasesCreateTerritory = [
+  {
+    description: "Fail — a building over two communes",
+    body: { name: "Op", type: SharingOperationType.LOCAL, municipality_nis_codes: [11001, 11002] },
+    status_code: 400,
+    expected_error: SHARING_OPERATION_ERRORS.TERRITORY.BUILDING_SINGLE_MUNICIPALITY,
+    mocks: { municipalityRepo: { findManyByNisCodes: twoMunicipalities } },
+  },
+  {
+    description: "Fail — a CER over two communes without a proximity basis",
+    body: { name: "Op", type: SharingOperationType.CER, municipality_nis_codes: [11001, 11002] },
+    status_code: 400,
+    expected_error: SHARING_OPERATION_ERRORS.TERRITORY.PROXIMITY_BASIS_REQUIRED,
+    mocks: { municipalityRepo: { findManyByNisCodes: twoMunicipalities } },
+  },
+  {
+    description: "Fail — neighbourhoods for a commune the operation does not cover",
+    body: {
+      name: "Op",
+      type: SharingOperationType.CEC,
+      municipality_nis_codes: [11001],
+      municipality_districts: [{ nis_code: 11002, districts: ["Centre"] }],
+    },
+    status_code: 400,
+    expected_error: SHARING_OPERATION_ERRORS.TERRITORY.DISTRICTS_UNKNOWN_MUNICIPALITY,
+    mocks: { municipalityRepo: { findManyByNisCodes: jest.fn(() => Promise.resolve([{ nis_code: 11001 }])) } },
+  },
+  {
+    description: "Fail (422) — an unknown proximity basis",
+    body: { name: "Op", type: SharingOperationType.CER, municipality_nis_codes: [11001, 11002], proximity_basis: 9 },
+    status_code: 422,
+    expected_error: SHARING_OPERATION_ERRORS.VALIDATION.WRONG_TYPE.PROXIMITY_BASIS,
+    mocks: {},
+  },
+  {
+    description: "Fail (422) — a neighbourhood name over 100 characters",
+    body: {
+      name: "Op",
+      type: SharingOperationType.CEC,
+      municipality_nis_codes: [11001],
+      municipality_districts: [{ nis_code: 11001, districts: ["x".repeat(101)] }],
+    },
+    status_code: 422,
+    expected_error: SHARING_OPERATION_ERRORS.VALIDATION.TERRITORY.DISTRICT_TOO_LONG,
+    mocks: {},
+  },
+  {
+    description: "Fail (422) — more than 20 neighbourhoods in a commune",
+    body: {
+      name: "Op",
+      type: SharingOperationType.CEC,
+      municipality_nis_codes: [11001],
+      municipality_districts: [{ nis_code: 11001, districts: Array.from({ length: 21 }, (_, i) => `Q${i}`) }],
+    },
+    status_code: 422,
+    expected_error: SHARING_OPERATION_ERRORS.VALIDATION.TERRITORY.TOO_MANY_DISTRICTS,
+    mocks: {},
+  },
+  {
+    description: "Success — a CER over two communes with a proximity basis",
+    body: {
+      name: "Op",
+      type: SharingOperationType.CER,
+      municipality_nis_codes: [11001, 11002],
+      proximity_basis: ProximityBasis.HV_SUBSTATION,
+    },
+    status_code: 200,
+    expected_error: null,
+    mocks: { municipalityRepo: { findManyByNisCodes: twoMunicipalities } },
+  },
+  {
+    description: "Success — a CEC over two communes with neighbourhoods",
+    body: {
+      name: "Op",
+      type: SharingOperationType.CEC,
+      municipality_nis_codes: [11001, 11002],
+      municipality_districts: [{ nis_code: 11001, districts: ["Centre", "Nord"] }],
+    },
+    status_code: 200,
+    expected_error: null,
+    mocks: { municipalityRepo: { findManyByNisCodes: twoMunicipalities } },
   },
 ];
 
@@ -1131,6 +1236,50 @@ export const testCasesUpdateSharingOperation = [
   },
 ];
 
+// 13b. Update — territory rule
+export const testCasesUpdateTerritory = [
+  {
+    description: "Fail — switching a CEC over two communes to a building",
+    id: 1,
+    body: { type: SharingOperationType.LOCAL },
+    status_code: 400,
+    expected_error: SHARING_OPERATION_ERRORS.TERRITORY.BUILDING_SINGLE_MUNICIPALITY,
+    current: mockCecOverTwoMunicipalities,
+  },
+  {
+    description: "Fail — switching a CEC over two communes to a CER without a basis",
+    id: 1,
+    body: { type: SharingOperationType.CER },
+    status_code: 400,
+    expected_error: SHARING_OPERATION_ERRORS.TERRITORY.PROXIMITY_BASIS_REQUIRED,
+    current: mockCecOverTwoMunicipalities,
+  },
+  {
+    description: "Success — switching a CEC over two communes to a CER with a basis",
+    id: 1,
+    body: { type: SharingOperationType.CER, proximity_basis: ProximityBasis.INSTALLATION_ACROSS_MUNICIPALITIES },
+    status_code: 200,
+    expected_error: null,
+    current: mockCecOverTwoMunicipalities,
+  },
+  {
+    description: "Success — renaming a legacy building over two communes (the rule is not applied)",
+    id: 1,
+    body: { name: "Renamed" },
+    status_code: 200,
+    expected_error: null,
+    current: mockLegacyBuildingOverTwoMunicipalities,
+  },
+  {
+    description: "Fail — touching the territory of a legacy building over two communes",
+    id: 1,
+    body: { name: "Renamed", type: SharingOperationType.LOCAL },
+    status_code: 400,
+    expected_error: SHARING_OPERATION_ERRORS.TERRITORY.BUILDING_SINGLE_MUNICIPALITY,
+    current: mockLegacyBuildingOverTwoMunicipalities,
+  },
+];
+
 // 14. Update Municipalities (PUT /:id/municipalities)
 export const testCasesUpdateMunicipalities = [
   {
@@ -1192,6 +1341,21 @@ export const testCasesUpdateMunicipalities = [
       sharingOpRepo: {
         getSharingOperationById: jest.fn(() => Promise.resolve(null)),
       },
+    },
+  },
+  {
+    description: "Fail (territory) — a second commune on a building",
+    id: 1,
+    body: { municipality_nis_codes: [11001, 11002] },
+    status_code: 400,
+    orgs: ORGS_ADMIN,
+    expected_error_code: SHARING_OPERATION_ERRORS.TERRITORY.BUILDING_SINGLE_MUNICIPALITY.errorCode,
+    expected_data: SHARING_OPERATION_ERRORS.TERRITORY.BUILDING_SINGLE_MUNICIPALITY.message,
+    mocks: {
+      sharingOpRepo: {
+        getSharingOperationById: jest.fn(() => Promise.resolve(mockSharingOperationEntity)),
+      },
+      municipalityRepo: { findManyByNisCodes: twoMunicipalities },
     },
   },
 ];

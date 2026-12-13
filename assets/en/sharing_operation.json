@@ -51,6 +51,11 @@
     "meter_not_part_of_sharing": "The meter is not currently part of the sharing operation",
     "database_add": "An error occurred while updating the meter information in the database"
   },
+  "territory": {
+    "building_single_municipality": "A sharing within a building covers a single municipality",
+    "proximity_basis_required": "A renewable energy community (REC) covers a single municipality unless a regulatory ground applies: state whether the participants are downstream of the same high-voltage substation, an installation spans several municipalities, or a wind turbine is within 9 km of a neighbouring municipality",
+    "districts_unknown_municipality": "Neighbourhoods are given for a municipality the operation does not cover"
+  },
   "get_sharing_operation_consumption": {
     "no_consumption_found": "No consumption found between these two dates"
   },
@@ -76,7 +81,8 @@
     "wrong_type": {
       "sharing_operation_type": "The field '{{field}}' must be of type 'SharingOperationType'",
       "sharing_key_status": "The field '{{field}}' must be of type 'SharingKeyStatus'",
-      "meter_data_status": "The field '{{field}}' must be of type 'MeterDataStatus'"
+      "meter_data_status": "The field '{{field}}' must be of type 'MeterDataStatus'",
+      "proximity_basis": "The field '{{field}}' must be of type 'ProximityBasis'"
     },
     "add_consumption_data": {
       "file_too_big": "The file is too large (5MB maximum)",
@@ -84,6 +90,10 @@
     },
     "patch_meter_to_sharing_operation": {
       "status_out_of_range": "The value of field '{{field}}' must be one of 1, 3 or 4"
+    },
+    "territory": {
+      "district_too_long": "A neighbourhood name cannot exceed 100 characters",
+      "too_many_districts": "A municipality cannot have more than 20 neighbourhoods"
     }
   }
 }

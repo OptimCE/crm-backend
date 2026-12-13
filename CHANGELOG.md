@@ -10,6 +10,23 @@ and this project adheres to
 
 ### Added
 
+- **A sharing operation's territory follows its type** (`shared/territory.ts`, the
+  only place the rule lives). A sharing within a building covers one commune at
+  most and may record the building's address. A CER covers one commune, or
+  several with the legal ground that allows it (AGW of 17 March 2023, art. 24):
+  `proximity_basis` 1 same high-voltage substation, 2 installation across
+  communes, 3 wind turbine within 9 km of an adjacent commune. A CEC covers any
+  number. CER and CEC may name neighbourhoods per commune (`districts`).
+  Creation, `PUT /sharing_operations/:id` and `PUT /:id/municipalities` take
+  `proximity_basis`, `municipality_districts` and (not the last) `building_address`;
+  a violation is a 400 (70051 to 70053). What no longer applies to the type is
+  dropped, not refused. An existing operation that breaks the rule stays readable
+  and can be renamed; the rule applies once its territory is touched. The
+  building's address is on the detail only, never in the public lists.
+  `2026-12-13_sharing_operation_territory.sql` (optimce-migrator CRM migration 23
+  in production) adds the three columns and must be applied before this version
+  runs.
+
 - `GET /dso/resolve` and `GET /dso/operators`, which prefill a meter's GRD from
   its address through the internal `dso-lookup` service (never an annex, never
   exposed itself). Advisory: `/dso/resolve` always answers 200 —
@@ -28,12 +45,18 @@ and this project adheres to
 
 ### Changed
 
+- Data export contract **1.1**: `crm/sharing-operations.json` gains `districts`,
+  `proximity_basis` and `building_address`, all optional (a compatible addition).
+
 - `meter_data.grd` stores the operator's stable id (`ores`, `fluvius-imewo`,
   `elia`). A legacy display name ("ORES", "Fluvius Imewo") is rewritten to its
   id on input and by the 2026-10-13 script; any other value is kept as free
   text. `grd` longer than 64 characters is now a 422.
 
 ### Fixed
+
+- Changing an operation's territory, visibility or type now refreshes the public
+  communities map at once; it kept the old zone for up to five minutes.
 
 - `database_script/init.sql` (and `2026-05-03_sharing_operation_municipality.sql`)
   created `municipality_postal_code` without the `created_at` column its entity

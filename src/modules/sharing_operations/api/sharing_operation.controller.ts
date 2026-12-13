@@ -165,7 +165,12 @@ export class SharingOperationController {
    * @param _next - Express next middleware.
    */
   @sharing_operationControllerTraceDecorator.traceSpan("createSharingOperation", { url: "/sharing_operations/", method: "post" })
-  @InvalidateCache([cachePattern("sharing-op:list", "community"), cachePattern("communities:public-sharing-operations", "none")])
+  @InvalidateCache([
+    cachePattern("sharing-op:list", "community"),
+    cachePattern("communities:public-sharing-operations", "none"),
+    // The public map draws the communes of public operations: a territory change moves it.
+    cachePattern("communities:map", "none"),
+  ])
   async createSharingOperation(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const new_sharing_operations = await validateDto(CreateSharingOperationDTO, req.body);
     await this.sharing_operationService.createSharingOperation(new_sharing_operations);
@@ -184,6 +189,7 @@ export class SharingOperationController {
     cachePattern("sharing-op:list", "community"),
     cachePattern("sharing-op:detail", "community"),
     cachePattern("communities:public-sharing-operations", "none"),
+    cachePattern("communities:map", "none"),
   ])
   async updateMunicipalities(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const dto = await validateDto(UpdateSharingOperationMunicipalitiesDTO, {
@@ -206,6 +212,7 @@ export class SharingOperationController {
     cachePattern("sharing-op:list", "community"),
     cachePattern("sharing-op:detail", "community"),
     cachePattern("communities:public-sharing-operations", "none"),
+    cachePattern("communities:map", "none"),
   ])
   async updateSharingOperation(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const dto = await validateDto(UpdateSharingOperationDTO, req.body);
@@ -304,6 +311,7 @@ export class SharingOperationController {
     cachePattern("sharing-op:list", "community"),
     cachePattern("sharing-op:detail", "community"),
     cachePattern("communities:public-sharing-operations", "none"),
+    cachePattern("communities:map", "none"),
   ])
   async patchVisibility(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const dto = await validateDto(PatchSharingOperationVisibilityDTO, req.body);
@@ -326,6 +334,7 @@ export class SharingOperationController {
     cachePattern("sharing-op:keys", "community"),
     cachePattern("sharing-op:consumptions", "community"),
     cachePattern("communities:public-sharing-operations", "none"),
+    cachePattern("communities:map", "none"),
   ])
   async deleteSharingOperation(req: Request, res: Response, _next: NextFunction): Promise<void> {
     await this.sharing_operationService.deleteSharingOperation(+req.params.id);

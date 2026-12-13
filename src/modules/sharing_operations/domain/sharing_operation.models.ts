@@ -13,7 +13,8 @@ import {
 import { Community } from "../../communities/domain/community.models.js";
 import { AllocationKey } from "../../keys/domain/key.models.js";
 import { Municipality } from "../../municipalities/domain/municipality.models.js";
-import { SharingKeyStatus, SharingOperationType } from "../shared/sharing_operation.types.js";
+import { Address } from "../../../shared/address/address.models.js";
+import { ProximityBasis, SharingKeyStatus, SharingOperationType } from "../shared/sharing_operation.types.js";
 
 /**
  * Entity representing a sharing operation (e.g., Energy Sharing Group).
@@ -59,10 +60,30 @@ export class SharingOperation {
   keys!: SharingOperationKey[];
 
   /**
-   * Municipalities (Belgian communes) covered by this operation.
+   * Municipalities (Belgian communes) covered by this operation. How many are
+   * allowed depends on {@link type}: see `shared/territory.ts`.
    */
   @OneToMany(() => SharingOperationMunicipality, (link) => link.sharing_operation)
   municipalities!: SharingOperationMunicipality[];
+
+  /**
+   * Why a CER covers several communes. Null for any other type, and for a CER
+   * covering at most one commune.
+   */
+  @Column({ name: "proximity_basis", type: "smallint", nullable: true })
+  proximity_basis!: ProximityBasis | null;
+
+  /**
+   * The building of a sharing within a building (type LOCAL), when the manager
+   * recorded it. Written through this column; {@link building_address} is the
+   * same column as a relation, for reads. Manager-only: never in a public DTO.
+   */
+  @Column({ name: "id_building_address", type: "int", nullable: true })
+  id_building_address!: number | null;
+
+  @ManyToOne(() => Address, { onDelete: "SET NULL", nullable: true })
+  @JoinColumn({ name: "id_building_address" })
+  building_address!: Address | null;
 }
 
 /**
@@ -85,6 +106,10 @@ export class SharingOperationMunicipality {
   @ManyToOne(() => Municipality, { onDelete: "RESTRICT", nullable: false })
   @JoinColumn({ name: "nis_code" })
   municipality!: Municipality;
+
+  /** Neighbourhoods the operation acts in within this commune (CER, CEC). Free text. */
+  @Column({ name: "districts", type: "text", array: true, default: () => "'{}'" })
+  districts!: string[];
 
   @CreateDateColumn({ name: "created_at" })
   created_at!: Date;

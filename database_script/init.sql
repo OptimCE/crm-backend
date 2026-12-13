@@ -311,11 +311,23 @@ CREATE TABLE IF NOT EXISTS sharing_operation (
     is_public BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT current_timestamp,
     updated_at TIMESTAMP DEFAULT current_timestamp,
-    id_community INT NOT NULL REFERENCES community (id) ON DELETE CASCADE
+    id_community INT NOT NULL REFERENCES community (id) ON DELETE CASCADE,
+    -- The building of a type 1 operation (within a building). Address rows are
+    -- shared, so losing one only clears the link.
+    id_building_address INT NULL REFERENCES address (id) ON DELETE SET NULL,
+    -- Why a CER (type 2) covers several communes (AGW of 17 March 2023, art. 24):
+    -- 1 same high-voltage substation, 2 installation across communes,
+    -- 3 wind turbine within 9 km of an adjacent commune.
+    proximity_basis SMALLINT NULL CONSTRAINT ck_sharing_operation_proximity_basis CHECK (
+        proximity_basis IS NULL OR proximity_basis IN (1, 2, 3)
+    )
 );
 CREATE INDEX idx_sharing_operation_community ON sharing_operation (
     id_community
 );
+CREATE INDEX idx_sharing_operation_building_address ON sharing_operation (
+    id_building_address
+) WHERE id_building_address IS NOT NULL;
 
 CREATE TRIGGER update_sharing_operation_modtime
 BEFORE UPDATE ON sharing_operation
@@ -330,6 +342,8 @@ CREATE TABLE IF NOT EXISTS sharing_operation_municipality (
     nis_code             INT NOT NULL REFERENCES municipality (
         nis_code
     ) ON DELETE RESTRICT,
+    -- Neighbourhoods the operation acts in within this commune (CER, CEC), free text.
+    districts            TEXT [] NOT NULL DEFAULT '{}',
     created_at           TIMESTAMP DEFAULT current_timestamp,
     PRIMARY KEY (id_sharing_operation, nis_code)
 );

@@ -77,6 +77,15 @@ export const SHARING_OPERATION_ERRORS = {
     DATABASE_UPDATE: new LocalError(70025, "sharing_operation:patch_visibility.database_update"),
     MUNICIPALITIES_REQUIRED: new LocalError(70039, "sharing_operation:patch_visibility.municipalities_required"),
   },
+  /**
+   * The territory does not fit the operation's type (`shared/territory.ts`). Shared by
+   * creation, update and the municipalities editor, which all go through the same rule.
+   */
+  TERRITORY: {
+    BUILDING_SINGLE_MUNICIPALITY: new LocalError(70051, "sharing_operation:territory.building_single_municipality"),
+    PROXIMITY_BASIS_REQUIRED: new LocalError(70052, "sharing_operation:territory.proximity_basis_required"),
+    DISTRICTS_UNKNOWN_MUNICIPALITY: new LocalError(70053, "sharing_operation:territory.districts_unknown_municipality"),
+  },
   GET_SHARING_OPERATION_CONSUMPTION: {
     NO_CONSUMPTION_FOUND: new LocalError(70023, "sharing_operation:get_sharing_operation_consumption.no_consumption_found"),
   },
@@ -85,6 +94,11 @@ export const SHARING_OPERATION_ERRORS = {
       SHARING_OPERATION_TYPE: new LocalError(75000, "sharing_operation:validation.wrong_type.sharing_operation_type"),
       SHARING_KEY_STATUS: new LocalError(75001, "sharing_operation:validation.wrong_type.sharing_key_status"),
       METER_DATA_STATUS: new LocalError(75002, "sharing_operation:validation.wrong_type.meter_data_status"),
+      PROXIMITY_BASIS: new LocalError(75006, "sharing_operation:validation.wrong_type.proximity_basis"),
+    },
+    TERRITORY: {
+      DISTRICT_TOO_LONG: new LocalError(75007, "sharing_operation:validation.territory.district_too_long"),
+      TOO_MANY_DISTRICTS: new LocalError(75008, "sharing_operation:validation.territory.too_many_districts"),
     },
     ADD_CONSUMPTION_DATA: {
       FILE_TOO_BIG: new LocalError(75003, "sharing_operation:validation.add_consumption_data.file_too_big"),

@@ -1,15 +1,32 @@
 import { Expose, Transform, Type } from "class-transformer";
 import { PaginationQuery } from "../../../shared/dtos/query.dtos.js";
 import type { Sort } from "../../../shared/dtos/query.dtos.js";
-import { IsArray, IsBoolean, IsDate, IsEnum, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, Min } from "class-validator";
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsBoolean,
+  IsDate,
+  IsEnum,
+  IsIn,
+  IsInt,
+  IsNotEmpty,
+  IsOptional,
+  IsString,
+  Matches,
+  MaxLength,
+  Min,
+  ValidateNested,
+} from "class-validator";
 import { HOUSE_NUMBER_PATTERN } from "../../../shared/address/house-number.js";
 import { KeyPartialDTO } from "../../keys/api/key.dtos.js";
 import { HasMimeType, IsFile, MaxFileSize } from "../../../shared/dtos/file.validators.js";
 import { SHARING_OPERATION_ERRORS } from "../shared/sharing_operation.errors.js";
 import { withError } from "../../../shared/errors/dtos.errors.validation.js";
-import { SharingKeyStatus, SharingOperationType } from "../shared/sharing_operation.types.js";
+import { ProximityBasis, SharingKeyStatus, SharingOperationType } from "../shared/sharing_operation.types.js";
 import { MeterDataStatus } from "../../meters/shared/meter.types.js";
 import { MunicipalityPartialDTO } from "../../municipalities/api/municipality.dtos.js";
+import { AddressDTO, CreateAddressDTO } from "../../../shared/address/address.dtos.js";
+import { DISTRICT_NAME_MAX_LENGTH, DISTRICTS_PER_MUNICIPALITY_MAX } from "../shared/territory.js";
 /**
  * Query parameters for filtering and paginating a list of sharing operations.
  */
@@ -219,6 +236,15 @@ export class SharingOperationConsumptionQuery {
 }
 
 /**
+ * A commune covered by a sharing operation, with the neighbourhoods the operation
+ * names in it (CER, CEC; always empty for a sharing within a building).
+ */
+export class SharingOperationMunicipalityDTO extends MunicipalityPartialDTO {
+  @Expose()
+  districts!: string[];
+}
+
+/**
  * Simplified DTO for a sharing operation (partial view), typically used in lists.
  */
 export class SharingOperationPartialDTO {
@@ -238,10 +264,16 @@ export class SharingOperationPartialDTO {
   @Expose()
   type!: SharingOperationType;
   /**
-   * Municipalities (Belgian communes) covered by this operation.
+   * Municipalities (Belgian communes) covered by this operation, with their
+   * neighbourhoods.
    */
   @Expose()
-  municipalities!: MunicipalityPartialDTO[];
+  municipalities!: SharingOperationMunicipalityDTO[];
+  /**
+   * Why a CER covers several communes; null otherwise. See {@link ProximityBasis}.
+   */
+  @Expose()
+  proximity_basis!: ProximityBasis | null;
 }
 /**
  * DTO representing a key associated with a sharing operation.
@@ -273,6 +305,13 @@ export class SharingOperationDTO extends SharingOperationPartialDTO {
    */
   @Expose()
   community_regulator?: string;
+  /**
+   * The building of a sharing within a building, when recorded. Detail only, for
+   * the community's managers: the public lists use the partial DTO, which has no
+   * address.
+   */
+  @Expose()
+  building_address!: AddressDTO | null;
   /**
    * The APPROVED key in force today (Brussels calendar day), if any. A key approved for a later
    * date only appears here from that date on.
@@ -322,7 +361,27 @@ export class SharingOpConsumptionCoverageDTO {
 }
 
 /**
+ * The neighbourhoods named in one covered commune.
+ */
+export class MunicipalityDistrictsDTO {
+  @Expose()
+  @Type(() => Number)
+  @IsInt(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER))
+  nis_code!: number;
+
+  @Expose()
+  @IsArray(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY))
+  @ArrayMaxSize(DISTRICTS_PER_MUNICIPALITY_MAX, withError(SHARING_OPERATION_ERRORS.VALIDATION.TERRITORY.TOO_MANY_DISTRICTS))
+  @IsString(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING, { each: true }))
+  @MaxLength(DISTRICT_NAME_MAX_LENGTH, withError(SHARING_OPERATION_ERRORS.VALIDATION.TERRITORY.DISTRICT_TOO_LONG, { each: true }))
+  districts!: string[];
+}
+
+/**
  * DTO for creating a new sharing operation.
+ *
+ * The territory fields are checked together against the type by
+ * `shared/territory.ts`; fields that do not apply to the type are dropped.
  */
 export class CreateSharingOperationDTO {
   @Expose()
@@ -344,6 +403,36 @@ export class CreateSharingOperationDTO {
   @IsArray(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY))
   @IsInt(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER, { each: true }))
   municipality_nis_codes?: number[];
+
+  /**
+   * Why a CER covers several communes. Required for a CER with more than one
+   * commune, ignored otherwise.
+   */
+  @Expose()
+  @IsOptional()
+  @IsEnum(ProximityBasis, withError(SHARING_OPERATION_ERRORS.VALIDATION.WRONG_TYPE.PROXIMITY_BASIS))
+  proximity_basis?: ProximityBasis | null;
+  /**
+   * Neighbourhoods per covered commune (CER, CEC). When sent, it is the whole set:
+   * a commune it does not name has none. When omitted, the communes the operation
+   * keeps keep their neighbourhoods.
+   */
+  @Expose()
+  @IsOptional()
+  @IsArray(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY))
+  @ValidateNested({ each: true })
+  @Type(() => MunicipalityDistrictsDTO)
+  municipality_districts?: MunicipalityDistrictsDTO[];
+
+  /**
+   * The building of a sharing within a building. `null` clears it; omitted keeps
+   * it. Ignored for any other type.
+   */
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CreateAddressDTO)
+  building_address?: CreateAddressDTO | null;
 }
 
 /**
@@ -363,6 +452,26 @@ export class UpdateSharingOperationMunicipalitiesDTO {
   @IsArray(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY))
   @IsInt(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER, { each: true }))
   municipality_nis_codes!: number[];
+
+  /**
+   * Why a CER covers several communes. Required for a CER with more than one
+   * commune, ignored otherwise.
+   */
+  @Expose()
+  @IsOptional()
+  @IsEnum(ProximityBasis, withError(SHARING_OPERATION_ERRORS.VALIDATION.WRONG_TYPE.PROXIMITY_BASIS))
+  proximity_basis?: ProximityBasis | null;
+  /**
+   * Neighbourhoods per covered commune (CER, CEC). When sent, it is the whole set:
+   * a commune it does not name has none. When omitted, the communes the operation
+   * keeps keep their neighbourhoods.
+   */
+  @Expose()
+  @IsOptional()
+  @IsArray(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY))
+  @ValidateNested({ each: true })
+  @Type(() => MunicipalityDistrictsDTO)
+  municipality_districts?: MunicipalityDistrictsDTO[];
 }
 
 /**
@@ -389,6 +498,36 @@ export class UpdateSharingOperationDTO {
   @IsArray(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY))
   @IsInt(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER, { each: true }))
   municipality_nis_codes?: number[];
+
+  /**
+   * Why a CER covers several communes. Required for a CER with more than one
+   * commune, ignored otherwise.
+   */
+  @Expose()
+  @IsOptional()
+  @IsEnum(ProximityBasis, withError(SHARING_OPERATION_ERRORS.VALIDATION.WRONG_TYPE.PROXIMITY_BASIS))
+  proximity_basis?: ProximityBasis | null;
+  /**
+   * Neighbourhoods per covered commune (CER, CEC). When sent, it is the whole set:
+   * a commune it does not name has none. When omitted, the communes the operation
+   * keeps keep their neighbourhoods.
+   */
+  @Expose()
+  @IsOptional()
+  @IsArray(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY))
+  @ValidateNested({ each: true })
+  @Type(() => MunicipalityDistrictsDTO)
+  municipality_districts?: MunicipalityDistrictsDTO[];
+
+  /**
+   * The building of a sharing within a building. `null` clears it; omitted keeps
+   * it. Ignored for any other type.
+   */
+  @Expose()
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CreateAddressDTO)
+  building_address?: CreateAddressDTO | null;
 }
 
 /**

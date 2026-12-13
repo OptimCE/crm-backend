@@ -9,17 +9,20 @@ import {
   SharingOpConsumptionDTO,
   SharingOperationDTO,
   SharingOperationKeyDTO,
+  type SharingOperationMunicipalityDTO,
   type SharingOperationPartialDTO,
 } from "../api/sharing_operation.dtos.js";
 import { toKeyPartialDTO } from "../../keys/shared/to_dto.js";
 import { SharingKeyStatus } from "./sharing_operation.types.js";
 import { toMunicipalityPartialDTO } from "../../municipalities/shared/to_dto.js";
-import type { MunicipalityPartialDTO } from "../../municipalities/api/municipality.dtos.js";
+import { toAddressDTO } from "../../../shared/address/to_dto.js";
 import { appTodayISO } from "../../../shared/utils/date.utils.js";
 
-function municipalitiesFromLinks(links: SharingOperationMunicipality[] | undefined): MunicipalityPartialDTO[] {
+function municipalitiesFromLinks(links: SharingOperationMunicipality[] | undefined): SharingOperationMunicipalityDTO[] {
   if (!links) return [];
-  return links.filter((link) => link.municipality).map((link) => toMunicipalityPartialDTO(link.municipality));
+  return links
+    .filter((link) => link.municipality)
+    .map((link) => ({ ...toMunicipalityPartialDTO(link.municipality), districts: link.districts ?? [] }));
 }
 
 export function toSharingOperationPartialDTO(value: SharingOperation): SharingOperationPartialDTO {
@@ -28,6 +31,7 @@ export function toSharingOperationPartialDTO(value: SharingOperation): SharingOp
     type: value.type,
     name: value.name,
     municipalities: municipalitiesFromLinks(value.municipalities),
+    proximity_basis: value.proximity_basis ?? null,
   };
 }
 export function toSharingOperationKeyDTO(entity: SharingOperationKey): SharingOperationKeyDTO {
@@ -91,6 +95,9 @@ export function toSharingOperation(value: SharingOperation, today: string = appT
   // Inherited, read-only from the parent community (loaded via the `community` relation).
   dto.community_regulator = value.community?.regulator;
   dto.municipalities = municipalitiesFromLinks(value.municipalities);
+  dto.proximity_basis = value.proximity_basis ?? null;
+  // Detail only, read by the community's managers: never on the partial DTO the public lists use.
+  dto.building_address = value.building_address ? toAddressDTO(value.building_address) : null;
 
   // Safety check if keys are not loaded
   const { current, waiting } = selectOperationKeys(value.keys || [], today);

@@ -1,9 +1,13 @@
 import { inject, injectable } from "inversify";
 import { normaliseEan } from "../../meters/shared/ean.js";
-import type { ISharingOperationRepository } from "../domain/i-sharing_operation.repository.js";
+import type {
+  ISharingOperationRepository,
+  NewSharingOperation,
+  SharingOperationFieldsUpdate,
+  SharingOperationMunicipalityWrite,
+} from "../domain/i-sharing_operation.repository.js";
 import { AppDataSource } from "../../../shared/database/database.connector.js";
 import {
-  CreateSharingOperationDTO,
   SharingOperationConsumptionQuery,
   SharingOperationMetersQuery,
   SharingOperationMetersQueryType,
@@ -111,6 +115,8 @@ export class SharingOperationRepository implements ISharingOperationRepository {
       .andWhere("sharing_op.id = :id", { id: id_sharing })
       // Load the parent community so the DTO can surface its (read-only) regulator.
       .leftJoinAndSelect("sharing_op.community", "community")
+      // The building of a sharing within a building. Many-to-one: one row at most.
+      .leftJoinAndSelect("sharing_op.building_address", "building_address")
       // Now we can use leftJoinAndSelect because we added the relation to the model
       .leftJoinAndSelect("sharing_op.keys", "keys")
       // Join the allocationKey to get details for the DTO
@@ -169,10 +175,13 @@ export class SharingOperationRepository implements ISharingOperationRepository {
     }
   }
 
-  async updateSharingOperationFields(id_sharing: number, partial: { name?: string; type?: number }, query_runner?: QueryRunner): Promise<number> {
-    const updates: { name?: string; type?: number } = {};
+  async updateSharingOperationFields(id_sharing: number, partial: SharingOperationFieldsUpdate, query_runner?: QueryRunner): Promise<number> {
+    // `undefined` means "leave it", `null` means "clear it": only the former is dropped.
+    const updates: SharingOperationFieldsUpdate = {};
     if (partial.name !== undefined) updates.name = partial.name;
     if (partial.type !== undefined) updates.type = partial.type;
+    if (partial.proximity_basis !== undefined) updates.proximity_basis = partial.proximity_basis;
+    if (partial.id_building_address !== undefined) updates.id_building_address = partial.id_building_address;
     if (Object.keys(updates).length === 0) return 0;
 
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
@@ -189,14 +198,15 @@ export class SharingOperationRepository implements ISharingOperationRepository {
     return result.affected ?? 0;
   }
 
-  async replaceMunicipalities(id_sharing: number, nis_codes: number[], query_runner?: QueryRunner): Promise<void> {
+  async replaceMunicipalities(id_sharing: number, municipalities: SharingOperationMunicipalityWrite[], query_runner?: QueryRunner): Promise<void> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
     await manager.delete(SharingOperationMunicipality, { id_sharing_operation: id_sharing });
-    if (nis_codes.length === 0) return;
-    const rows = nis_codes.map((nis_code) =>
+    if (municipalities.length === 0) return;
+    const rows = municipalities.map(({ nis_code, districts }) =>
       manager.create(SharingOperationMunicipality, {
         id_sharing_operation: id_sharing,
         nis_code,
+        districts,
       }),
     );
     await manager.save(rows);
@@ -259,7 +269,7 @@ export class SharingOperationRepository implements ISharingOperationRepository {
     return qb.getRawMany<{ month: string; count: string }>();
   }
 
-  async createSharingOperation(new_sharing_op: CreateSharingOperationDTO, query_runner?: QueryRunner): Promise<SharingOperation> {
+  async createSharingOperation(new_sharing_op: NewSharingOperation, query_runner?: QueryRunner): Promise<SharingOperation> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
 
     // Retrieve the internal community ID (Multitenancy)
@@ -268,17 +278,19 @@ export class SharingOperationRepository implements ISharingOperationRepository {
     const sharing_op = manager.create(SharingOperation, {
       name: new_sharing_op.name,
       type: new_sharing_op.type,
+      proximity_basis: new_sharing_op.proximity_basis,
+      id_building_address: new_sharing_op.id_building_address,
       community: { id: internal_community_id },
     });
 
     const saved = await manager.save(sharing_op);
 
-    const nis_codes = new_sharing_op.municipality_nis_codes ?? [];
-    if (nis_codes.length > 0) {
-      const links = nis_codes.map((nis_code) =>
+    if (new_sharing_op.municipalities.length > 0) {
+      const links = new_sharing_op.municipalities.map(({ nis_code, districts }) =>
         manager.create(SharingOperationMunicipality, {
           id_sharing_operation: saved.id,
           nis_code,
+          districts,
         }),
       );
       await manager.save(links);

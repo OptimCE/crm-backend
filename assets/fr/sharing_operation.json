@@ -51,6 +51,11 @@
     "meter_not_part_of_sharing": "Le compteur n'appartient actuellement pas à l'opération de partage",
     "database_add": "Une erreur est survenue lors de la mise à jour des informations du compteur dans la base de données"
   },
+  "territory": {
+    "building_single_municipality": "Un partage au sein d'un bâtiment ne couvre qu'une seule commune",
+    "proximity_basis_required": "Une CER ne couvre qu'une seule commune, sauf motif prévu par la réglementation : indiquez si les participants sont en aval du même poste haute tension, si une installation est à cheval sur plusieurs communes ou si une éolienne est à moins de 9 km d'une commune voisine",
+    "districts_unknown_municipality": "Des quartiers sont indiqués pour une commune que l'opération ne couvre pas"
+  },
   "get_sharing_operation_consumption": {
     "no_consumption_found": "Aucune consommation trouvée entre ces deux dates"
   },
@@ -76,7 +81,8 @@
     "wrong_type": {
       "sharing_operation_type": "Le champ '{{field}}' doit être de type 'SharingOperationType'",
       "sharing_key_status": "Le champ '{{field}}' doit être de type 'SharingKeyStatus'",
-      "meter_data_status": "Le champ '{{field}}' doit être de type 'MeterDataStatus'"
+      "meter_data_status": "Le champ '{{field}}' doit être de type 'MeterDataStatus'",
+      "proximity_basis": "Le champ '{{field}}' doit être de type 'ProximityBasis'"
     },
     "add_consumption_data": {
       "file_too_big": "Le fichier est trop volumineux (5Mb maximum)",
@@ -84,6 +90,10 @@
     },
     "patch_meter_to_sharing_operation": {
       "status_out_of_range": "La valeur du champ '{{field}}' doit être compris entre 1, 3 et 4"
+    },
+    "territory": {
+      "district_too_long": "Un nom de quartier ne peut pas dépasser 100 caractères",
+      "too_many_districts": "Une commune ne peut pas compter plus de 20 quartiers"
     }
   }
 }

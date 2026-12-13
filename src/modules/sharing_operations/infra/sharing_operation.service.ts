@@ -19,10 +19,14 @@ import {
   SharingOperationMetersQuery,
   SharingOperationPartialDTO,
   SharingOperationPartialQuery,
+  MunicipalityDistrictsDTO,
   UpdateSharingOperationDTO,
   UpdateSharingOperationMunicipalitiesDTO,
 } from "../api/sharing_operation.dtos.js";
 import type { IMunicipalityRepository } from "../../municipalities/domain/i-municipality.repository.js";
+import type { IAddressRepository } from "../../../shared/address/i-address.repository.js";
+import type { CreateAddressDTO } from "../../../shared/address/address.dtos.js";
+import { type ResolvedTerritory, resolveTerritory, type TerritoryViolation } from "../shared/territory.js";
 import { Pagination } from "../../../shared/dtos/ApiResponses.js";
 import { SharingOpConsumption, SharingOperation, SharingOperationKey } from "../domain/sharing_operation.models.js";
 import logger from "../../../shared/monitor/logger.js";
@@ -42,7 +46,7 @@ import { Meter, MeterConsumption } from "../../meters/domain/meter.models.js";
 import type { IKeyRepository } from "../../keys/domain/i-key.repository.js";
 import { SHARING_OPERATION_ERRORS } from "../shared/sharing_operation.errors.js";
 import { MEMBER_ERRORS } from "../../members/shared/member.errors.js";
-import { SharingKeyStatus } from "../shared/sharing_operation.types.js";
+import { ProximityBasis, SharingKeyStatus, SharingOperationType } from "../shared/sharing_operation.types.js";
 import { MeterDataStatus } from "../../meters/shared/meter.types.js";
 import { EAN_PATTERN } from "../../meters/shared/ean.js";
 import { isAppErrorLike } from "../../../shared/errors/isAppError.js";
@@ -67,7 +71,71 @@ export class SharingOperationService implements ISharingOperationService {
     @inject("AuditLogService") private auditLogService: IAuditLogService,
     @inject("OutboxWriter") private readonly outbox: IOutboxWriter,
     @inject("RegulatoryRepository") private readonly regulatoryRepository: IRegulatoryRepository,
+    @inject("AddressRepository") private readonly addressRepository: IAddressRepository,
   ) {}
+
+  /**
+   * Applies the territory rule (`shared/territory.ts`) to the state an operation will have,
+   * and turns a violation into the matching 400.
+   */
+  private resolveTerritoryOrThrow(
+    operation: string,
+    input: {
+      type: SharingOperationType;
+      nis_codes: readonly number[];
+      proximity_basis: ProximityBasis | null;
+      districts: ReadonlyMap<number, readonly string[]>;
+      has_building_address: boolean;
+    },
+  ): ResolvedTerritory {
+    const result = resolveTerritory(input);
+    if (result.ok) return result.territory;
+    const errors: Record<TerritoryViolation, AppError> = {
+      building_single_municipality: new AppError(SHARING_OPERATION_ERRORS.TERRITORY.BUILDING_SINGLE_MUNICIPALITY, 400),
+      proximity_basis_required: new AppError(SHARING_OPERATION_ERRORS.TERRITORY.PROXIMITY_BASIS_REQUIRED, 400),
+      districts_unknown_municipality: new AppError(SHARING_OPERATION_ERRORS.TERRITORY.DISTRICTS_UNKNOWN_MUNICIPALITY, 400),
+    };
+    logger.warn(
+      { operation, type: input.type, nis_codes: input.nis_codes, violation: result.violation },
+      "Territory does not fit the operation type",
+    );
+    throw errors[result.violation];
+  }
+
+  /** The neighbourhoods a request sends, keyed by commune. */
+  private static districtsFromDto(sent: MunicipalityDistrictsDTO[]): Map<number, string[]> {
+    const map = new Map<number, string[]>();
+    for (const entry of sent) {
+      map.set(entry.nis_code, [...(map.get(entry.nis_code) ?? []), ...entry.districts]);
+    }
+    return map;
+  }
+
+  /** Whether an operation has a building address stored. */
+  private static hasBuildingAddress(operation: SharingOperation): boolean {
+    return typeof operation.id_building_address === "number";
+  }
+
+  /** The neighbourhoods an operation already has, keyed by commune. */
+  private static districtsOf(operation: SharingOperation): Map<number, string[]> {
+    return new Map((operation.municipalities ?? []).map((link) => [link.nis_code, link.districts ?? []]));
+  }
+
+  /**
+   * The building address to store: a new or existing address row when one is sent and the
+   * type keeps it, `null` when the type drops it, `undefined` to leave the stored one alone.
+   */
+  private async buildingAddressId(
+    sent: CreateAddressDTO | null | undefined,
+    territory: ResolvedTerritory,
+    query_runner?: QueryRunner,
+  ): Promise<number | null | undefined> {
+    if (!territory.keep_building_address) return null;
+    if (sent === undefined) return undefined;
+    if (sent === null) return null;
+    const address = await this.addressRepository.addAddress(sent, query_runner);
+    return address.id;
+  }
 
   /**
    * Validates the requested NIS codes against the municipality reference table.
@@ -552,7 +620,8 @@ export class SharingOperationService implements ISharingOperationService {
   /**
    * Creates a new sharing operation entity. Municipalities are optional; the
    * operation is created private. Setting it public later requires at least
-   * one municipality (enforced by `patchVisibility`).
+   * one municipality (enforced by `patchVisibility`). The territory must fit the
+   * type (`shared/territory.ts`).
    * @param new_sharing_operations - DTO with details for the new operation.
    * @param query_runner - Optional query runner.
    */
@@ -566,9 +635,23 @@ export class SharingOperationService implements ISharingOperationService {
         query_runner,
       );
     }
+    const territory = this.resolveTerritoryOrThrow("createSharingOperation", {
+      type: new_sharing_operations.type,
+      nis_codes,
+      proximity_basis: new_sharing_operations.proximity_basis ?? null,
+      districts: SharingOperationService.districtsFromDto(new_sharing_operations.municipality_districts ?? []),
+      has_building_address: !!new_sharing_operations.building_address,
+    });
     try {
+      const id_building_address = await this.buildingAddressId(new_sharing_operations.building_address, territory, query_runner);
       const created = await this.sharing_operationRepository.createSharingOperation(
-        { ...new_sharing_operations, municipality_nis_codes: nis_codes },
+        {
+          name: new_sharing_operations.name,
+          type: new_sharing_operations.type,
+          proximity_basis: territory.proximity_basis,
+          id_building_address: id_building_address ?? null,
+          municipalities: territory.municipalities,
+        },
         query_runner,
       );
       await this.auditLogService.log(
@@ -576,7 +659,13 @@ export class SharingOperationService implements ISharingOperationService {
           action: AUDIT_ACTIONS.SHARING_OPERATION_CREATED,
           entity_type: "sharing_operation",
           entity_id: created.id.toString(),
-          payload: { name: new_sharing_operations.name, type: new_sharing_operations.type, municipality_nis_codes: nis_codes },
+          payload: {
+            name: new_sharing_operations.name,
+            type: new_sharing_operations.type,
+            municipality_nis_codes: territory.municipalities.map((m) => m.nis_code),
+            proximity_basis: territory.proximity_basis,
+            has_building_address: typeof id_building_address === "number",
+          },
         },
         query_runner,
       );
@@ -600,10 +689,12 @@ export class SharingOperationService implements ISharingOperationService {
   }
 
   /**
-   * Replaces the full set of municipalities linked to a sharing operation.
+   * Replaces the full set of municipalities linked to a sharing operation, with
+   * their neighbourhoods and, for a CER, the ground for covering several.
    * The operation must belong to the caller's community. Clearing the list is
    * allowed only if the operation is currently private — a public operation
-   * must always cover at least one municipality.
+   * must always cover at least one municipality. The result must fit the
+   * operation's type (`shared/territory.ts`).
    */
   @Transactional()
   async updateMunicipalities(dto: UpdateSharingOperationMunicipalitiesDTO, query_runner?: QueryRunner): Promise<void> {
@@ -626,14 +717,36 @@ export class SharingOperationService implements ISharingOperationService {
         query_runner,
       );
     }
+    const territory = this.resolveTerritoryOrThrow("updateMunicipalities", {
+      type: sharingOp.type,
+      nis_codes: dto.municipality_nis_codes,
+      proximity_basis: dto.proximity_basis !== undefined ? dto.proximity_basis : (sharingOp.proximity_basis ?? null),
+      districts:
+        dto.municipality_districts !== undefined
+          ? SharingOperationService.districtsFromDto(dto.municipality_districts)
+          : SharingOperationService.districtsOf(sharingOp),
+      has_building_address: SharingOperationService.hasBuildingAddress(sharingOp),
+    });
     try {
-      await this.sharing_operationRepository.replaceMunicipalities(dto.id_sharing, dto.municipality_nis_codes, query_runner);
+      await this.sharing_operationRepository.replaceMunicipalities(dto.id_sharing, territory.municipalities, query_runner);
+      await this.sharing_operationRepository.updateSharingOperationFields(
+        dto.id_sharing,
+        { proximity_basis: territory.proximity_basis },
+        query_runner,
+      );
+      const changed_fields = ["municipality_nis_codes"];
+      if (dto.municipality_districts !== undefined) changed_fields.push("municipality_districts");
+      if (dto.proximity_basis !== undefined) changed_fields.push("proximity_basis");
       await this.auditLogService.log(
         {
           action: AUDIT_ACTIONS.SHARING_OPERATION_UPDATED,
           entity_type: "sharing_operation",
           entity_id: dto.id_sharing.toString(),
-          payload: { changed_fields: ["municipality_nis_codes"], municipality_nis_codes: dto.municipality_nis_codes },
+          payload: {
+            changed_fields,
+            municipality_nis_codes: territory.municipalities.map((m) => m.nis_code),
+            proximity_basis: territory.proximity_basis,
+          },
         },
         query_runner,
       );
@@ -646,12 +759,23 @@ export class SharingOperationService implements ISharingOperationService {
   /**
    * Updates the editable fields of a sharing operation in one shot. Any field
    * left undefined on the DTO is preserved. Rejects when no field is provided,
-   * when an operation is not found in the caller's community scope, or when
-   * the change would leave a public operation without any municipality.
+   * when an operation is not found in the caller's community scope, when
+   * the change would leave a public operation without any municipality, or
+   * when the resulting territory does not fit the type (`shared/territory.ts`).
+   *
+   * The territory rule runs only when the request touches the territory (type,
+   * communes, neighbourhoods, proximity basis or building): an operation created
+   * before the rule existed can still be renamed as it is.
    */
   @Transactional()
   async updateSharingOperation(id_sharing: number, dto: UpdateSharingOperationDTO, query_runner?: QueryRunner): Promise<void> {
-    if (dto.name === undefined && dto.type === undefined && dto.municipality_nis_codes === undefined) {
+    const touches_territory =
+      dto.type !== undefined ||
+      dto.municipality_nis_codes !== undefined ||
+      dto.municipality_districts !== undefined ||
+      dto.proximity_basis !== undefined ||
+      dto.building_address !== undefined;
+    if (dto.name === undefined && !touches_territory) {
       throw new AppError(SHARING_OPERATION_ERRORS.UPDATE_SHARING_OPERATION.NO_FIELDS_TO_UPDATE, 400);
     }
     const sharingOp = await this.sharing_operationRepository.getSharingOperationById(id_sharing, query_runner);
@@ -672,17 +796,43 @@ export class SharingOperationService implements ISharingOperationService {
         );
       }
     }
+    const territory = touches_territory
+      ? this.resolveTerritoryOrThrow("updateSharingOperation", {
+          type: dto.type ?? sharingOp.type,
+          nis_codes: dto.municipality_nis_codes ?? (sharingOp.municipalities ?? []).map((link) => link.nis_code),
+          proximity_basis: dto.proximity_basis !== undefined ? dto.proximity_basis : (sharingOp.proximity_basis ?? null),
+          districts:
+            dto.municipality_districts !== undefined
+              ? SharingOperationService.districtsFromDto(dto.municipality_districts)
+              : SharingOperationService.districtsOf(sharingOp),
+          has_building_address:
+            dto.building_address !== undefined ? dto.building_address !== null : SharingOperationService.hasBuildingAddress(sharingOp),
+        })
+      : null;
     try {
-      if (dto.name !== undefined || dto.type !== undefined) {
-        await this.sharing_operationRepository.updateSharingOperationFields(id_sharing, { name: dto.name, type: dto.type }, query_runner);
+      const id_building_address = territory ? await this.buildingAddressId(dto.building_address, territory, query_runner) : undefined;
+      if (dto.name !== undefined || territory) {
+        await this.sharing_operationRepository.updateSharingOperationFields(
+          id_sharing,
+          {
+            name: dto.name,
+            type: dto.type,
+            proximity_basis: territory ? territory.proximity_basis : undefined,
+            id_building_address,
+          },
+          query_runner,
+        );
       }
-      if (dto.municipality_nis_codes !== undefined) {
-        await this.sharing_operationRepository.replaceMunicipalities(id_sharing, dto.municipality_nis_codes, query_runner);
+      if (territory) {
+        await this.sharing_operationRepository.replaceMunicipalities(id_sharing, territory.municipalities, query_runner);
       }
       const changed_fields: string[] = [];
       if (dto.name !== undefined) changed_fields.push("name");
       if (dto.type !== undefined) changed_fields.push("type");
       if (dto.municipality_nis_codes !== undefined) changed_fields.push("municipality_nis_codes");
+      if (dto.municipality_districts !== undefined) changed_fields.push("municipality_districts");
+      if (dto.proximity_basis !== undefined) changed_fields.push("proximity_basis");
+      if (dto.building_address !== undefined) changed_fields.push("building_address");
       await this.auditLogService.log(
         {
           action: AUDIT_ACTIONS.SHARING_OPERATION_UPDATED,
