@@ -52,14 +52,17 @@ export class MeterRepository implements IMeterRepository {
     // the centre of their commune. Those are the pins that look authoritative
     // and are wrong, and a queue keyed on `latitude IS NULL` would never show
     // a single one of them.
+    // Parenthesised on purpose: TypeORM pastes a string condition as it is unless the DataSource
+    // sets isolateWhereStatements, so an unparenthesised OR here escaped the community scope and
+    // listed the meters of every community.
     {
       key: "located",
       apply: (qb, val) =>
         val
-          ? qb.andWhere("address.latitude IS NOT NULL AND address.geo_precision < :approx", {
+          ? qb.andWhere("(address.latitude IS NOT NULL AND address.geo_precision < :approx)", {
               approx: AddressGeoPrecision.MUNICIPALITY,
             })
-          : qb.andWhere("address.latitude IS NULL OR address.geo_precision IS NULL OR address.geo_precision >= :approx", {
+          : qb.andWhere("(address.latitude IS NULL OR address.geo_precision IS NULL OR address.geo_precision >= :approx)", {
               approx: AddressGeoPrecision.MUNICIPALITY,
             }),
     },
