@@ -6,6 +6,7 @@ export function createMockMeterRepository(): jest.Mocked<IMeterRepository> {
     addMeterConsumptions: jest.fn(),
     addMeterData: jest.fn(),
     areMetersInCommunity: jest.fn(),
+    lockTimelines: jest.fn(),
     isEanRegistered: jest.fn(),
     createMeter: jest.fn(),
     deleteMeter: jest.fn(),
@@ -21,5 +22,10 @@ export function createMockMeterRepository(): jest.Mocked<IMeterRepository> {
     updateMeterAddress: jest.fn(),
     getMetersMap: jest.fn(),
     recordMembershipAfterDeletion: jest.fn(),
+    getMeterDataNeighbours: jest.fn(),
+    updateFutureMeterData: jest.fn(),
+    // A list asks for its rows' reference records: none unless a test says otherwise.
+    getOpenRecords: jest.fn(async () => new Map()) as jest.Mocked<IMeterRepository>["getOpenRecords"],
+    completeMeterDataRecord: jest.fn(),
   };
 }

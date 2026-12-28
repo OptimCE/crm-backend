@@ -5,7 +5,7 @@ import { CommunityMapQuery, CommunityQueryDTO, CommunityUsersQueryDTO, CreateCom
 import type { QueryRunner } from "typeorm";
 import { Community, CommunityUser } from "../domain/community.models.js";
 import { Member } from "../../members/domain/member.models.js";
-import { MemberStatus, MemberType } from "../../members/shared/member.types.js";
+import { MemberStatus } from "../../members/shared/member.types.js";
 import { MeterDataStatus } from "../../meters/shared/meter.types.js";
 import { SharingOperation } from "../../sharing_operations/domain/sharing_operation.models.js";
 import { SharingKeyStatus } from "../../sharing_operations/shared/sharing_operation.types.js";
@@ -17,6 +17,8 @@ import { AppError } from "../../../shared/middlewares/error.middleware.js";
 import { COMMUNITY_ERRORS } from "../shared/community.errors.js";
 import { withUserScope } from "../../../shared/database/withUser.js";
 import { withCommunityScope } from "../../../shared/database/withCommunity.js";
+import { memberIncompleteSql } from "../../../shared/member/completeness.js";
+import { meterIncompleteSql } from "../../../shared/meter/completeness.js";
 
 @injectable()
 export class CommunityRepository implements ICommunityRepository {
@@ -176,31 +178,9 @@ export class CommunityRepository implements ICommunityRepository {
               AND NOT EXISTS (SELECT 1 FROM user_member_link uml WHERE uml.id_member = m.id))`,
         "members_without_user",
       )
-      // Every column below is NOT NULL in the DDL, so "missing" can only be an
-      // empty/whitespace string — or an absent sub-type row, which is the state
-      // that makes toMemberDTO throw "Data inconsistency" on the detail endpoint.
-      // phone_number and id_manager are @IsOptional by design and are not counted.
-      .addSelect(
-        `(SELECT COUNT(*)
-            FROM member m
-            LEFT JOIN individual i  ON i.id  = m.id
-            LEFT JOIN company    co ON co.id = m.id
-            JOIN address ha ON ha.id = m.id_home_address
-            JOIN address ba ON ba.id = m.id_billing_address
-           WHERE m.id_community = c.id
-             AND (
-                  COALESCE(TRIM(m.name), '') = ''
-               OR COALESCE(TRIM(m.iban), '') = ''
-               OR (m.member_type = ${MemberType.INDIVIDUAL} AND i.id IS NULL)
-               OR (m.member_type = ${MemberType.COMPANY}    AND co.id IS NULL)
-               OR (m.member_type = ${MemberType.INDIVIDUAL}
-                   AND (COALESCE(TRIM(i.nrn), '') = '' OR COALESCE(TRIM(i.email), '') = ''))
-               OR (m.member_type = ${MemberType.COMPANY} AND COALESCE(TRIM(co.vat_number), '') = '')
-               OR COALESCE(TRIM(ha.street), '') = '' OR COALESCE(TRIM(ha.postcode), '') = '' OR COALESCE(TRIM(ha.city), '') = ''
-               OR COALESCE(TRIM(ba.street), '') = '' OR COALESCE(TRIM(ba.postcode), '') = '' OR COALESCE(TRIM(ba.city), '') = ''
-             ))`,
-        "members_incomplete",
-      )
+      // The SQL twin of `memberMissingFields`, shared with the `incomplete` filter of GET /members:
+      // the tile counts exactly the members that filter lists.
+      .addSelect(`(SELECT COUNT(*) FROM member m WHERE m.id_community = c.id AND ${memberIncompleteSql("m")})`, "members_incomplete")
       .addSelect(`(SELECT COUNT(*) FROM meter mt WHERE mt.id_community = c.id)`, "meters_total")
       .addSelect(meterStatus(MeterDataStatus.ACTIVE), "meters_active")
       .addSelect(meterStatus(MeterDataStatus.INACTIVE), "meters_inactive")
@@ -219,6 +199,9 @@ export class CommunityRepository implements ICommunityRepository {
             WHERE md.id_community = c.id AND md.id_sharing_operation IS NULL AND ${IN_FORCE})`,
         "meters_not_in_sharing_operation",
       )
+      // The SQL twin of `meterMissingFields`, shared with the `incomplete` filter of GET /meters: the
+      // tile counts exactly the meters that filter lists (on today's dashboard).
+      .addSelect(`(SELECT COUNT(*) FROM meter mt WHERE mt.id_community = c.id AND ${meterIncompleteSql("mt", ":as_of")})`, "meters_incomplete")
       .addSelect(`(SELECT COUNT(*) FROM sharing_operation so WHERE so.id_community = c.id)`, "operations_total")
       .addSelect(
         `(SELECT COUNT(*) FROM sharing_operation so

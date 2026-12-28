@@ -127,7 +127,7 @@ describe("(Unit) Member Module", () => {
 
     it.each(testCasesAddMember)(
       "POST /members/ : $description",
-      async ({ body, status_code, expected_error_code, expected_data, mocks, orgs, translation_field }) => {
+      async ({ body, status_code, expected_error_code, expected_data, expected_not_called, mocks, orgs, translation_field }) => {
         if (mocks?.memberRepo) await mockMemberRepositoryModule(mocks.memberRepo);
         if (mocks?.addressRepo) await mockAddressRepositoryModule(mocks.addressRepo);
         if (mocks?.authContext) await mockAuthContextRepositoryModule(mocks.authContext);
@@ -155,6 +155,7 @@ describe("(Unit) Member Module", () => {
           }
           expect(response.body.data).toEqual(result);
         });
+        for (const write of expected_not_called ?? []) expect(write).not.toHaveBeenCalled();
       },
     );
   });

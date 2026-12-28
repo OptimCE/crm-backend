@@ -191,6 +191,22 @@ describe("(Functional) GET /communities/dashboard", () => {
       expect(data.meters.active).toBe(6);
       expect(data.meters.without_active_data).toBe(0);
     });
+
+    it("counts the meters that lack a field, in the active community only", async () => {
+      // Seeded without a grid operator: every meter lacks one.
+      expect(body(await getDashboard()).meters.incomplete).toBe(6);
+
+      await sql(`UPDATE meter_data SET grd = 'ores'`);
+      expect(body(await getDashboard()).meters.incomplete).toBe(0);
+
+      // Blank counts as missing, like NULL; a meter of another community does not count.
+      await sql(`UPDATE meter SET meter_number = '  ' WHERE ean = '123456789012345678'`);
+      await sql(
+        `INSERT INTO meter (ean, meter_number, id_address, tarif_group, phases_number, reading_frequency, id_community)
+         VALUES ('541448000000000555', NULL, NULL, 1, NULL, 1, 2)`,
+      );
+      expect(body(await getDashboard()).meters.incomplete).toBe(1);
+    });
   });
 
   describe("sharing operations", () => {

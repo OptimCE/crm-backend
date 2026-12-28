@@ -2,7 +2,8 @@ import { jest } from "@jest/globals";
 import { SUCCESS } from "../../../src/shared/errors/errors.js";
 import type { Meter, MeterConsumption } from "../../../src/modules/meters/domain/meter.models.js";
 import { toMeterDTO, toMeterPartialDTO, toMeterConsumptionDTO } from "../../../src/modules/meters/shared/to_dto.js";
-import { METER_ERRORS } from "../../../src/modules/meters/shared/meter.errors.js";
+import { METER_ERRORS, withDate } from "../../../src/modules/meters/shared/meter.errors.js";
+import { addDaysISO, appTodayISO } from "../../../src/shared/utils/date.utils.js";
 import { AppError } from "../../../src/shared/middlewares/error.middleware.js";
 import { ClientType, MeterDataStatus, MeterRate, ReadingFrequency, TarifGroup } from "../../../src/modules/meters/shared/meter.types.js";
 import { ORGS_ADMIN } from "../../utils/shared.consts.js";
@@ -74,7 +75,8 @@ export const mockMeterEntity: Meter = {
 };
 
 export const mockMeterDTO = toMeterDTO(mockMeterEntity);
-export const mockMeterPartialDTO = toMeterPartialDTO(mockMeterEntity);
+// As GET /meters/ answers it: judged on the reference record the (mocked) repository gives, none here.
+export const mockMeterPartialDTO = toMeterPartialDTO(mockMeterEntity, []);
 
 // JSON compatible
 export const mockMeterDTOJSON = JSON.parse(JSON.stringify(mockMeterDTO));
@@ -635,10 +637,14 @@ export const testCasesPatchMeterData = [
     orgs: ORGS_ADMIN,
     expected_error_code: METER_ERRORS.ADD_METER_DATA.CONFLICT_CONFIG_ALREADY_EXISTING.errorCode,
     expected_data: METER_ERRORS.ADD_METER_DATA.CONFLICT_CONFIG_ALREADY_EXISTING.message,
+    // The message shows when the blocking configuration starts.
+    translation_field: { value: new Date("2027-03-01T00:00:00Z") },
     mocks: {
       meterRepo: {
         getMeter: jest.fn(() => Promise.resolve(mockMeterEntity)),
-        addMeterData: jest.fn(() => Promise.reject(new AppError(METER_ERRORS.ADD_METER_DATA.CONFLICT_CONFIG_ALREADY_EXISTING, 400))),
+        addMeterData: jest.fn(() =>
+          Promise.reject(new AppError(withDate(METER_ERRORS.ADD_METER_DATA.CONFLICT_CONFIG_ALREADY_EXISTING, "2027-03-01"), 400)),
+        ),
       },
     },
   },
@@ -741,10 +747,11 @@ export const testCasesDeleteMeter = [
     },
   },
 ];
+// Only a record that has not started yet can be deleted.
 const mockMeterDataEntity = {
   id_meter_data: 1,
-  start_date: "2024-02-01",
-  end_date: "2024-03-01",
+  start_date: addDaysISO(appTodayISO(), 10),
+  end_date: addDaysISO(appTodayISO(), 40),
   meter: {
     EAN: "123456789",
   },
@@ -764,6 +771,7 @@ export const testCasesDeleteMeterData = [
     mocks: {
       meterRepo: {
         getMeterData: jest.fn(() => Promise.resolve(mockMeterDataEntity)),
+        getMeterDataNeighbours: jest.fn(() => Promise.resolve({ previous: mockMeterDataEntity, next: null })),
         deleteMeterData: jest.fn(() => Promise.resolve(true)),
       },
     },
@@ -782,6 +790,7 @@ export const testCasesDeleteMeterData = [
     mocks: {
       meterRepo: {
         getMeterData: jest.fn(() => Promise.resolve(mockMeterDataEntity)),
+        getMeterDataNeighbours: jest.fn(() => Promise.resolve({ previous: mockMeterDataEntity, next: null })),
         deleteMeterData: jest.fn(() => Promise.resolve(true)),
         activePreviousInactiveMeterData: jest.fn(() => Promise.resolve({ affected: 1 })),
       },
@@ -830,6 +839,22 @@ export const testCasesDeleteMeterData = [
       },
     },
   },
+  // 5b. Fail - Already started
+  {
+    description: "Fail (Not future) - The record starts today",
+    body: {
+      id_meter_data: 123,
+    },
+    status_code: 400,
+    orgs: ORGS_ADMIN,
+    expected_error_code: METER_ERRORS.FUTURE_METER_DATA.NOT_FUTURE.errorCode,
+    expected_data: METER_ERRORS.FUTURE_METER_DATA.NOT_FUTURE.message,
+    mocks: {
+      meterRepo: {
+        getMeterData: jest.fn(() => Promise.resolve({ ...mockMeterDataEntity, start_date: appTodayISO() })),
+      },
+    },
+  },
   // 6. Fail - Database Delete Error
   {
     description: "Fail (Database) - Delete operation failed",
@@ -843,6 +868,7 @@ export const testCasesDeleteMeterData = [
     mocks: {
       meterRepo: {
         getMeterData: jest.fn(() => Promise.resolve(mockMeterDataEntity)),
+        getMeterDataNeighbours: jest.fn(() => Promise.resolve({ previous: mockMeterDataEntity, next: null })),
         deleteMeterData: jest.fn(() => Promise.resolve(false)), // Simulate delete failure
       },
     },
@@ -861,6 +887,7 @@ export const testCasesDeleteMeterData = [
     mocks: {
       meterRepo: {
         getMeterData: jest.fn(() => Promise.resolve(mockMeterDataEntity)),
+        getMeterDataNeighbours: jest.fn(() => Promise.resolve({ previous: mockMeterDataEntity, next: null })),
         deleteMeterData: jest.fn(() => Promise.resolve(true)),
         // affected is 0, triggering the error
         activePreviousInactiveMeterData: jest.fn(() => Promise.resolve({ affected: 0 })),

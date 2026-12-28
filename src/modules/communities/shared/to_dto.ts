@@ -155,6 +155,7 @@ export function toCommunityDashboardDTO(
       waiting_manager: count(row.meters_waiting_manager),
       without_active_data: count(row.meters_without_active_data),
       not_in_sharing_operation: count(row.meters_not_in_sharing_operation),
+      incomplete: count(row.meters_incomplete),
     },
     sharing_operations: {
       total: count(row.operations_total),

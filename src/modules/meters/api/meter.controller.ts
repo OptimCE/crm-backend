@@ -10,6 +10,7 @@ import { SUCCESS } from "../../../shared/errors/errors.js";
 import { Cache, InvalidateCache } from "../../../shared/cache/decorator/cache.decorators.js";
 import { cacheKey, cachePattern } from "../../../shared/cache/decorator/cache-key.builder.js";
 import {
+  CompleteMeterDataDTO,
   CreateMeterDTO,
   DeactivateMeterDTO,
   DeleteFutureMeterDataDTO,
@@ -22,9 +23,36 @@ import {
   MetersDTO,
   PartialMeterDTO,
   PatchMeterDataDTO,
+  UpdateFutureMeterDataDTO,
   UpdateMeterAddressDTO,
   UpdateMeterDTO,
 } from "./meter.dtos.js";
+/**
+ * What a change to a future record shows up in: the meter's own views, and the meters tabs of the
+ * sharing operation it enters or leaves.
+ */
+const FUTURE_RECORD_VIEWS = [
+  cachePattern("meters:list", "community"),
+  cachePattern("meters:map", "community"),
+  cachePattern("meters:detail", "community"),
+  cachePattern("meters:consumptions", "community"),
+  cachePattern("sharing-op:meters", "community"),
+  cachePattern("sharing-op:detail", "community"),
+];
+/**
+ * What completing a meter shows up in: its own views (the list's tag and filter, the map's filter),
+ * the meters tabs of its sharing operation, whose rows show its address and number, and the
+ * community dashboard's count of incomplete meters.
+ */
+const COMPLETED_METER_VIEWS = [
+  cachePattern("meters:list", "community"),
+  cachePattern("meters:map", "community"),
+  cachePattern("meters:detail", "community"),
+  cachePattern("sharing-op:meters", "community"),
+  // Its "incomplete meters" tile, so that it agrees at once with the list it opens. The dashboard's
+  // key has no suffix, so it is dropped by its exact key: the pattern `…:c:<id>:*` misses it.
+  cacheKey("communities:dashboard", "community"),
+];
 const meterControllerTraceDecorator = new TraceDecorator(config.get("microservice_name"));
 
 @injectable()
@@ -199,20 +227,43 @@ export class MeterController {
   }
 
   /**
-   * Delete latest meter data configuration
-   * @param req - Express request object. Body: PatchMeterDataDTO.
+   * Edits a meter data configuration that has not started yet, its start date included.
+   * @param req - Express request object. Body: UpdateFutureMeterDataDTO.
+   * @param res - Express response object. Returns success message.
+   * @param _next - Express next middleware.
+   */
+  @meterControllerTraceDecorator.traceSpan("updateFutureMeterData", { url: "/meters/data/future", method: "patch" })
+  @InvalidateCache(FUTURE_RECORD_VIEWS)
+  async updateFutureMeterData(req: Request, res: Response, _next: NextFunction): Promise<void> {
+    const updated_meter_data = await validateDto(UpdateFutureMeterDataDTO, req.body);
+    await this.meterService.updateFutureMeterData(updated_meter_data);
+    logger.info("Future meter data updated");
+    res.status(200).json(new ApiResponse<string>("success", SUCCESS));
+  }
+
+  /**
+   * Fills fields that are empty on a meter and on its reference record, without creating a period.
+   * @param req - Express request object. Body: CompleteMeterDataDTO.
+   * @param res - Express response object. Returns success message.
+   * @param _next - Express next middleware.
+   */
+  @meterControllerTraceDecorator.traceSpan("completeMeterData", { url: "/meters/data/complete", method: "patch" })
+  @InvalidateCache(COMPLETED_METER_VIEWS)
+  async completeMeterData(req: Request, res: Response, _next: NextFunction): Promise<void> {
+    const complete = await validateDto(CompleteMeterDataDTO, req.body);
+    await this.meterService.completeMeterData(complete);
+    logger.info("Meter completed");
+    res.status(200).json(new ApiResponse<string>("success", SUCCESS));
+  }
+
+  /**
+   * Deletes a meter data configuration that has not started yet.
+   * @param req - Express request object. Body: DeleteFutureMeterDataDTO.
    * @param res - Express response object. Returns success message.
    * @param _next - Express next middleware.
    */
   @meterControllerTraceDecorator.traceSpan("deleteLatestMeterData", { url: "/meters/data/delete", method: "patch" })
-  @InvalidateCache([
-    cachePattern("meters:list", "community"),
-    // Status, holder and operation are all on the map point, so every one of
-    // these mutations can change what the map shows.
-    cachePattern("meters:map", "community"),
-    cachePattern("meters:detail", "community"),
-    cachePattern("meters:consumptions", "community"),
-  ])
+  @InvalidateCache(FUTURE_RECORD_VIEWS)
   async deleteLatestMeterData(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const deleted_meter_data = await validateDto(DeleteFutureMeterDataDTO, req.body);
     await this.meterService.deleteLatestMeterData(deleted_meter_data);

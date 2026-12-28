@@ -78,4 +78,8 @@ export const AppDataSource = new DataSource({
     ExportPart,
   ],
   logging: logging,
+  // Defence in depth for tenant scoping: every where/andWhere/orWhere condition is wrapped in its
+  // own parentheses, so a condition holding a top-level OR can no longer escape the community scope
+  // added next to it (GET /meters?located=false listed every community's meters that way).
+  isolateWhereStatements: true,
 });

@@ -304,6 +304,10 @@ export class SharingOperationRepository implements ISharingOperationRepository {
    * timestamp), holding the latest import's values. Set-based for the reason
    * given on `MeterRepository.addMeterConsumptions`, which runs next in the
    * same transaction and under the same `lockConsumptionImport`.
+   *
+   * A column the import does not carry (left undefined) keeps its stored
+   * value, and is 0 on a new row: ORES's consumption file fills gross / net /
+   * shared and its production file the inj_* columns of the same rows.
    */
   async addConsumptions(id_sharing: number, consumptions: Partial<SharingOpConsumption>[], query_runner?: QueryRunner): Promise<void> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
@@ -343,13 +347,15 @@ export class SharingOperationRepository implements ISharingOperationRepository {
       const chunk = updates.slice(i, i + CONSUMPTION_WRITE_CHUNK_SIZE);
       await manager.query(
         `UPDATE sharing_op_consumption AS soc
-         SET gross = v.gross, net = v.net, shared = v.shared,
-             inj_gross = v.inj_gross, inj_net = v.inj_net, inj_shared = v.inj_shared
+         SET gross = COALESCE(v.gross, soc.gross), net = COALESCE(v.net, soc.net), shared = COALESCE(v.shared, soc.shared),
+             inj_gross = COALESCE(v.inj_gross, soc.inj_gross), inj_net = COALESCE(v.inj_net, soc.inj_net),
+             inj_shared = COALESCE(v.inj_shared, soc.inj_shared)
          FROM unnest($1::int[], $2::float8[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[])
            AS v(id, gross, net, shared, inj_gross, inj_net, inj_shared)
          WHERE soc.id = v.id
            AND (soc.gross, soc.net, soc.shared, soc.inj_gross, soc.inj_net, soc.inj_shared)
-               IS DISTINCT FROM (v.gross, v.net, v.shared, v.inj_gross, v.inj_net, v.inj_shared)`,
+               IS DISTINCT FROM (COALESCE(v.gross, soc.gross), COALESCE(v.net, soc.net), COALESCE(v.shared, soc.shared),
+                                 COALESCE(v.inj_gross, soc.inj_gross), COALESCE(v.inj_net, soc.inj_net), COALESCE(v.inj_shared, soc.inj_shared))`,
         [chunk.map((u) => u.id), ...readingColumns(chunk.map((u) => u.reading))],
       );
     }
@@ -358,7 +364,8 @@ export class SharingOperationRepository implements ISharingOperationRepository {
       await manager.query(
         `INSERT INTO sharing_op_consumption
            (id_sharing_operation, "timestamp", gross, net, shared, inj_gross, inj_net, inj_shared, id_community)
-         SELECT $8::int, v.ts, v.gross, v.net, v.shared, v.inj_gross, v.inj_net, v.inj_shared, $9::int
+         SELECT $8::int, v.ts, COALESCE(v.gross, 0), COALESCE(v.net, 0), COALESCE(v.shared, 0),
+                COALESCE(v.inj_gross, 0), COALESCE(v.inj_net, 0), COALESCE(v.inj_shared, 0), $9::int
          FROM unnest($1::timestamptz[], $2::float8[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[])
            AS v(ts, gross, net, shared, inj_gross, inj_net, inj_shared)`,
         [chunk.map((c) => new Date(c.time).toISOString()), ...readingColumns(chunk.map((c) => c.reading)), id_sharing, internal_community_id],

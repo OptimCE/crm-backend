@@ -1,0 +1,1006 @@
+[
+  {
+    "name": "Equal split then prorata, whole injection each time",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "STANDARD",
+    "reasons": []
+  },
+  {
+    "name": "Fixed specific adding up to 100 %",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      }
+    ],
+    "status": "STANDARD",
+    "reasons": []
+  },
+  {
+    "name": "Same fixed specific key at two iterations, same percentages",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      }
+    ],
+    "status": "STANDARD",
+    "reasons": []
+  },
+  {
+    "name": "Same fixed specific key at two iterations, different percentages",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.4
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.4
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      }
+    ],
+    "status": "NON_STANDARD",
+    "reasons": [
+      {
+        "code": "SPECIFIC_SHARES_DIFFER",
+        "iteration": 2
+      }
+    ]
+  },
+  {
+    "name": "First iteration hands out half the injection",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 0.5,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0.5,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "NON_STANDARD",
+    "reasons": [
+      {
+        "code": "INJECTION_NOT_FULL",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Fixed key adding up to 90 %",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.2
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      }
+    ],
+    "status": "NON_STANDARD",
+    "reasons": [
+      {
+        "code": "FIXED_TOTAL_BELOW_100",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Fixed key adding up to 110 %",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.4
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "FIXED_TOTAL_ABOVE_100",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Four iterations",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      },
+      {
+        "number": 3,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      },
+      {
+        "number": 4,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "TOO_MANY_ITERATIONS"
+      }
+    ]
+  },
+  {
+    "name": "No iteration",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "NO_ITERATION"
+      }
+    ]
+  },
+  {
+    "name": "Negative percentage",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.9
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.6
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "NEGATIVE_SHARE",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Injection above 100 %",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1.5,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "INJECTION_OUT_OF_RANGE",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Injection handed out twice",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "INJECTION_OUT_OF_RANGE",
+        "iteration": 2
+      }
+    ]
+  },
+  {
+    "name": "Negative injection",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": -0.2,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "INJECTION_OUT_OF_RANGE",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Fixed shares and prorata in one iteration",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.6
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "MIXED_ITERATION",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Prorata with a participant at 0 %",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "MIXED_ITERATION",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Three equal shares rounded to 33.33 %",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333
+          }
+        ]
+      }
+    ],
+    "status": "STANDARD",
+    "reasons": []
+  },
+  {
+    "name": "Iterations rounded to 33.3 % of the injection",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 0.333,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0.333,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      },
+      {
+        "number": 3,
+        "energy_allocated_percentage": 0.333,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "NON_STANDARD",
+    "reasons": [
+      {
+        "code": "INJECTION_NOT_FULL",
+        "iteration": 1
+      },
+      {
+        "code": "INJECTION_NOT_FULL",
+        "iteration": 2
+      }
+    ]
+  },
+  {
+    "name": "A participant at 0 %, to serve the others first",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.6
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.4
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "STANDARD",
+    "reasons": []
+  },
+  {
+    "name": "Equal split then fixed specific: two different keys",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      }
+    ],
+    "status": "STANDARD",
+    "reasons": []
+  },
+  {
+    "name": "Last iteration keeps some injection back",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 0.7,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      }
+    ],
+    "status": "NON_STANDARD",
+    "reasons": [
+      {
+        "code": "INJECTION_NOT_FULL",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Several problems at once",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.6
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -0.1
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      },
+      {
+        "number": 3,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      },
+      {
+        "number": 4,
+        "energy_allocated_percentage": 0,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": -1
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": -1
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "TOO_MANY_ITERATIONS"
+      },
+      {
+        "code": "NEGATIVE_SHARE",
+        "iteration": 1
+      },
+      {
+        "code": "MIXED_ITERATION",
+        "iteration": 1
+      }
+    ]
+  },
+  {
+    "name": "Invalid and not standard at once",
+    "regulator": "BE-WAL-CWAPE",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 0.5,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.9
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.4
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0.5,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3
+          }
+        ]
+      }
+    ],
+    "status": "INVALID",
+    "reasons": [
+      {
+        "code": "FIXED_TOTAL_ABOVE_100",
+        "iteration": 1
+      },
+      {
+        "code": "INJECTION_NOT_FULL",
+        "iteration": 1
+      },
+      {
+        "code": "FIXED_TOTAL_BELOW_100",
+        "iteration": 2
+      },
+      {
+        "code": "SPECIFIC_SHARES_DIFFER",
+        "iteration": 2
+      }
+    ]
+  },
+  {
+    "name": "Community of a regulator without rules",
+    "regulator": "BE-BRU-BRUGEL",
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 0.5,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.5
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      },
+      {
+        "number": 2,
+        "energy_allocated_percentage": 0.5,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.4
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.4
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.2
+          }
+        ]
+      }
+    ],
+    "status": "NOT_EVALUATED",
+    "reasons": []
+  },
+  {
+    "name": "Community without a regulator",
+    "regulator": null,
+    "iterations": [
+      {
+        "number": 1,
+        "energy_allocated_percentage": 1,
+        "consumers": [
+          {
+            "name": "Alice",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Bruno",
+            "energy_allocated_percentage": 0.3333333333333333
+          },
+          {
+            "name": "Chloé",
+            "energy_allocated_percentage": 0.3333333333333333
+          }
+        ]
+      }
+    ],
+    "status": "NOT_EVALUATED",
+    "reasons": []
+  }
+]

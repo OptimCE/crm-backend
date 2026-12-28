@@ -11,15 +11,20 @@ export class ApiResponse<T> {
   /** Optional error code if the operation failed */
   @Expose()
   error_code?: number;
+  /** What an error's message alone cannot say, e.g. every reason a key is refused */
+  @Expose()
+  details?: unknown;
 
   /**
    * Creates a new Response instance
    * @param {T} data - The data payload
    * @param {number} [error_code] - Optional error code if operation failed
+   * @param {unknown} [details] - Optional structured explanation of the failure
    */
-  constructor(data: T, error_code?: number) {
+  constructor(data: T, error_code?: number, details?: unknown) {
     this.data = data;
     this.error_code = error_code;
+    if (details !== undefined) this.details = details;
   }
 }
 

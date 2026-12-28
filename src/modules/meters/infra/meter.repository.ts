@@ -1,11 +1,12 @@
-import type { IMeterRepository } from "../domain/i-meter.repository.js";
+import { randomUUID } from "node:crypto";
+import type { FutureMeterDataChanges, IMeterRepository, MeterChanges, MeterDataNeighbours } from "../domain/i-meter.repository.js";
 import { Meter, MeterConsumption, MeterData } from "../domain/meter.models.js";
 import { SharingOperation } from "../../sharing_operations/domain/sharing_operation.models.js";
 import { Member } from "../../members/domain/member.models.js";
 import { inject, injectable } from "inversify";
 import { AppDataSource } from "../../../shared/database/database.connector.js";
-import { DeepPartial, DeleteResult, EntityManager, In, SelectQueryBuilder, type QueryRunner, UpdateResult } from "typeorm";
-import { CreateMeterDTO, MeterConsumptionQuery, MeterMapQuery, MeterPartialQuery, UpdateMeterDTO } from "../api/meter.dtos.js";
+import { DeepPartial, DeleteResult, EntityManager, LessThan, MoreThan, SelectQueryBuilder, type QueryRunner, UpdateResult } from "typeorm";
+import { CreateMeterDTO, MeterConsumptionQuery, MeterMapQuery, MeterPartialQuery } from "../api/meter.dtos.js";
 import { applyFilters, FilterDef } from "../../../shared/database/filters.js";
 import { withCommunityScope } from "../../../shared/database/withCommunity.js";
 import { CONSUMPTION_WRITE_CHUNK_SIZE, lockConsumptionImport, readingColumns, timeWindow } from "../../../shared/database/consumption-import.js";
@@ -14,14 +15,22 @@ import { AddressGeocodeStatus, AddressGeoPrecision } from "../../../shared/addre
 import type { CreateAddressDTO } from "../../../shared/address/address.dtos.js";
 import type { IAuthContextRepository } from "../../../shared/context/i-authcontext.repository.js";
 import { AppError } from "../../../shared/middlewares/error.middleware.js";
-import { METER_ERRORS } from "../shared/meter.errors.js";
+import { METER_ERRORS, withDate } from "../shared/meter.errors.js";
 import { SHARING_OPERATION_ERRORS } from "../../sharing_operations/shared/sharing_operation.errors.js";
 import logger from "../../../shared/monitor/logger.js";
 import { MeterDataStatus } from "../shared/meter.types.js";
 import { addDaysISO, appTodayISO, CONSUMPTION_TIMEZONE, toCalendarDateString } from "../../../shared/utils/date.utils.js";
-import type { IOutboxWriter } from "../../../shared/outbox/i-outbox.writer.js";
+import type { IOutboxWriter, OutboxEventInput } from "../../../shared/outbox/i-outbox.writer.js";
 import type { MeterMembershipReason } from "../../../shared/outbox/core-events.js";
-import { membershipEvents } from "../shared/membership-events.js";
+import {
+  knownEntryCorrection,
+  type MembershipCrossing,
+  membershipCorrection,
+  membershipEvents,
+  type MembershipSnapshot,
+} from "../shared/membership-events.js";
+import { meterIncompleteSql } from "../../../shared/meter/completeness.js";
+import type { QueryDeepPartialEntity } from "typeorm/query-builder/QueryPartialEntity.js";
 
 @injectable()
 export class MeterRepository implements IMeterRepository {
@@ -52,9 +61,10 @@ export class MeterRepository implements IMeterRepository {
     // the centre of their commune. Those are the pins that look authoritative
     // and are wrong, and a queue keyed on `latitude IS NULL` would never show
     // a single one of them.
-    // Parenthesised on purpose: TypeORM pastes a string condition as it is unless the DataSource
-    // sets isolateWhereStatements, so an unparenthesised OR here escaped the community scope and
-    // listed the meters of every community.
+    //
+    // Each condition carries its own parentheses: TypeORM pastes an andWhere string as it is
+    // unless the DataSource sets isolateWhereStatements, so an unparenthesised OR here
+    // escaped the community scope and listed the meters of every community.
     {
       key: "located",
       apply: (qb, val) =>
@@ -65,6 +75,17 @@ export class MeterRepository implements IMeterRepository {
           : qb.andWhere("(address.latitude IS NULL OR address.geo_precision IS NULL OR address.geo_precision >= :approx)", {
               approx: AddressGeoPrecision.MUNICIPALITY,
             }),
+    },
+    // The meters that lack a field (true) or the complete ones (false): the SQL twin of
+    // `meterMissingFields`, shared with the dashboard's `meters.incomplete`, so the tile and the list
+    // it opens agree. Judged on today's reference record. An andWhere, never a where: the community
+    // scope must stay in the WHERE.
+    {
+      key: "incomplete",
+      apply: (qb, val) =>
+        qb.andWhere(val ? meterIncompleteSql("meter", ":incomplete_today") : `NOT ${meterIncompleteSql("meter", ":incomplete_today")}`, {
+          incomplete_today: appTodayISO(),
+        }),
     },
 
     // Active Meter Data Filters (Status, Holder, Sharing Op)
@@ -117,6 +138,11 @@ export class MeterRepository implements IMeterRepository {
    *
    * Re-imports stay idempotent, also when two imports overlap (see
    * `lockConsumptionImport`). A key that already holds two rows has both updated.
+   *
+   * A column the import does not carry (left undefined) keeps its stored
+   * value, and is 0 on a new row: ORES's consumption file fills gross / net /
+   * shared and its production file the inj_* columns, so a prosumer listed in
+   * both keeps both sides whatever the order of the uploads.
    */
   async addMeterConsumptions(
     id_sharing: number,
@@ -162,14 +188,17 @@ export class MeterRepository implements IMeterRepository {
       const chunk = updates.slice(i, i + CONSUMPTION_WRITE_CHUNK_SIZE);
       await manager.query(
         `UPDATE meter_consumption AS mc
-         SET gross = v.gross, net = v.net, shared = v.shared,
-             inj_gross = v.inj_gross, inj_net = v.inj_net, inj_shared = v.inj_shared,
+         SET gross = COALESCE(v.gross, mc.gross), net = COALESCE(v.net, mc.net), shared = COALESCE(v.shared, mc.shared),
+             inj_gross = COALESCE(v.inj_gross, mc.inj_gross), inj_net = COALESCE(v.inj_net, mc.inj_net),
+             inj_shared = COALESCE(v.inj_shared, mc.inj_shared),
              id_sharing_operation = $8::int, id_community = $9::int
          FROM unnest($1::int[], $2::float8[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[])
            AS v(id, gross, net, shared, inj_gross, inj_net, inj_shared)
          WHERE mc.id = v.id
            AND (mc.gross, mc.net, mc.shared, mc.inj_gross, mc.inj_net, mc.inj_shared, mc.id_sharing_operation, mc.id_community)
-               IS DISTINCT FROM (v.gross, v.net, v.shared, v.inj_gross, v.inj_net, v.inj_shared, $8::int, $9::int)`,
+               IS DISTINCT FROM (COALESCE(v.gross, mc.gross), COALESCE(v.net, mc.net), COALESCE(v.shared, mc.shared),
+                                 COALESCE(v.inj_gross, mc.inj_gross), COALESCE(v.inj_net, mc.inj_net), COALESCE(v.inj_shared, mc.inj_shared),
+                                 $8::int, $9::int)`,
         [chunk.map((u) => u.id), ...readingColumns(chunk.map((u) => u.reading)), id_sharing, communityId],
       );
     }
@@ -178,7 +207,8 @@ export class MeterRepository implements IMeterRepository {
       await manager.query(
         `INSERT INTO meter_consumption
            (ean, "timestamp", gross, net, shared, inj_gross, inj_net, inj_shared, id_sharing_operation, id_community)
-         SELECT v.ean, v.ts, v.gross, v.net, v.shared, v.inj_gross, v.inj_net, v.inj_shared, $9::int, $10::int
+         SELECT v.ean, v.ts, COALESCE(v.gross, 0), COALESCE(v.net, 0), COALESCE(v.shared, 0),
+                COALESCE(v.inj_gross, 0), COALESCE(v.inj_net, 0), COALESCE(v.inj_shared, 0), $9::int, $10::int
          FROM unnest($1::varchar[], $2::timestamptz[], $3::float8[], $4::float8[], $5::float8[], $6::float8[], $7::float8[], $8::float8[])
            AS v(ean, ts, gross, net, shared, inj_gross, inj_net, inj_shared)`,
         [
@@ -191,7 +221,7 @@ export class MeterRepository implements IMeterRepository {
       );
     }
   }
-  async addMeterData(ean: string, new_data: DeepPartial<MeterData>, query_runner?: QueryRunner): Promise<MeterData> {
+  async addMeterData(ean: string, new_data: DeepPartial<MeterData>, query_runner?: QueryRunner, already_authorised = false): Promise<MeterData> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
     const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
 
@@ -211,17 +241,8 @@ export class MeterRepository implements IMeterRepository {
 
     const newStart = new_data.start_date as string;
 
-    // grd_source and grd_data_version describe the grd next to them, so the three move as one:
-    // a grd that is sent brings its own provenance (none sent = null, "origin unknown"), and a
-    // grd that is not sent leaves the stored provenance alone. Settled here, BEFORE the same-day
-    // merge below: merge() copies every key that is not undefined, so a provenance sent without a
-    // grd would otherwise relabel a value it does not describe.
-    const grd_sent = new_data.grd !== undefined;
-    new_data = {
-      ...new_data,
-      grd_source: grd_sent ? (new_data.grd_source ?? null) : undefined,
-      grd_data_version: grd_sent ? (new_data.grd_data_version ?? null) : undefined,
-    } as DeepPartial<MeterData>;
+    // BEFORE the same-day merge below: merge() copies every key that is not undefined.
+    new_data = withGrdProvenance(new_data);
 
     if (latestMeterData) {
       const latestStart = latestMeterData.start_date;
@@ -231,7 +252,7 @@ export class MeterRepository implements IMeterRepository {
       // Lexicographic comparison is correct for zero-padded YYYY-MM-DD strings.
       if (latestStart > newStart) {
         logger.error({ operation: "addMeterData" }, `Conflict: Meter ${ean} already has a configuration starting on ${latestMeterData.start_date}`);
-        throw new AppError(METER_ERRORS.ADD_METER_DATA.CONFLICT_CONFIG_ALREADY_EXISTING, 400);
+        throw new AppError(withDate(METER_ERRORS.ADD_METER_DATA.CONFLICT_CONFIG_ALREADY_EXISTING, latestStart), 400);
       }
 
       // Case 2: Configuration exists on the SAME day -> Update it
@@ -242,7 +263,16 @@ export class MeterRepository implements IMeterRepository {
         const saved = await manager.save(updated);
         // An omitted operation leaves the stored one untouched in a merge.
         const operationAfter = new_data.sharing_operation === undefined ? operationBefore : (saved.sharing_operation?.id ?? null);
-        await this.recordMembership(internal_community_id, operationBefore, operationAfter, saved, ean, "configuration", query_runner);
+        await this.recordMembership(
+          internal_community_id,
+          operationBefore,
+          operationAfter,
+          saved,
+          ean,
+          "configuration",
+          query_runner,
+          already_authorised,
+        );
         return saved;
       }
 
@@ -263,9 +293,13 @@ export class MeterRepository implements IMeterRepository {
     // (a consumer), so `??` would carry the old injection status / chain over to the new window.
     const injection_status = new_data.injection_status !== undefined ? new_data.injection_status : latestMeterData?.injection_status;
     const production_chain = new_data.production_chain !== undefined ? new_data.production_chain : latestMeterData?.production_chain;
-    // grd itself keeps its `??` (an explicit null does not clear it on a new window), and its
-    // provenance follows it: whenever the previous grd is carried over, so are its source and version.
-    const inherits_grd = new_data.grd === undefined || new_data.grd === null;
+    // The same rule for every optional field: absent = inherited, explicit null = empty. The same-day
+    // merge above and the edit of a record to come (updateFutureMeterData) read null the same way.
+    const inherit = <K extends "description" | "sampling_power" | "amperage" | "total_generating_capacity" | "grd">(key: K) =>
+      new_data[key] !== undefined ? new_data[key] : latestMeterData?.[key];
+    // The grd's provenance follows it: whenever the previous grd is carried over, so are its source
+    // and version.
+    const inherits_grd = new_data.grd === undefined;
     const meterData = manager.create(MeterData, {
       ...new_data, // properties from DTO (e.g. sharing_operation, start_date)
       meter: { EAN: ean },
@@ -275,16 +309,16 @@ export class MeterRepository implements IMeterRepository {
       status: new_data.status ?? latestMeterData?.status ?? MeterDataStatus.WAITING_GRD,
 
       // Inherit technical fields from latest data if they are not provided in new_data
-      description: new_data.description ?? latestMeterData?.description,
-      sampling_power: new_data.sampling_power ?? latestMeterData?.sampling_power,
-      amperage: new_data.amperage ?? latestMeterData?.amperage,
+      description: inherit("description"),
+      sampling_power: inherit("sampling_power"),
+      amperage: inherit("amperage"),
       rate: new_data.rate ?? latestMeterData?.rate,
       client_type: new_data.client_type ?? latestMeterData?.client_type,
       member,
       injection_status,
       production_chain,
-      total_generating_capacity: new_data.total_generating_capacity ?? latestMeterData?.total_generating_capacity,
-      grd: new_data.grd ?? latestMeterData?.grd,
+      total_generating_capacity: inherit("total_generating_capacity"),
+      grd: inherit("grd"),
       grd_source: inherits_grd ? (latestMeterData?.grd_source ?? null) : new_data.grd_source,
       grd_data_version: inherits_grd ? (latestMeterData?.grd_data_version ?? null) : new_data.grd_data_version,
     });
@@ -299,36 +333,141 @@ export class MeterRepository implements IMeterRepository {
       ean,
       "configuration",
       query_runner,
+      already_authorised,
     );
     return saved;
   }
 
   /**
-   * Re-derives the membership after the latest configuration of a meter was deleted (a scheduled
-   * change undone, with or without reopening its predecessor) and records the difference.
+   * The configurations just before and just after a date on the meter's timeline, within the
+   * caller's community, with their holder and operation.
+   */
+  async getMeterDataNeighbours(ean: string, start_date: string, query_runner?: QueryRunner): Promise<MeterDataNeighbours> {
+    const manager = query_runner ? query_runner.manager : this.dataSource.manager;
+    const community = { id: await this.authContext.getInternalCommunityId(query_runner) };
+    const relations = { sharing_operation: true, member: true };
+    return {
+      previous: await manager.findOne(MeterData, {
+        where: { meter: { EAN: ean }, community, start_date: LessThan(start_date) },
+        order: { start_date: "DESC" },
+        relations,
+      }),
+      next: await manager.findOne(MeterData, {
+        where: { meter: { EAN: ean }, community, start_date: MoreThan(start_date) },
+        order: { start_date: "ASC" },
+        relations,
+      }),
+    };
+  }
+
+  /**
+   * Edits a configuration in place, its start date included, and moves the end of the previous one
+   * along with it. The caller has checked the dates against `neighbours`
+   * (MeterService.updateFutureMeterData); the references are checked here, like every other write.
+   *
+   * `row` is loaded with its relations, so the changes are ASSIGNED: `manager.merge` would ignore an
+   * explicit `null` there, and write a new holder's id into the loaded member.
+   *
+   * What was announced for the record is corrected as one correction (one `correction_id`), whether
+   * the step it moves is still in a draft or already with the GRD or the regulator. The correction
+   * covers the timeline from the previous record to its end: a later step of an operation whose
+   * earlier step moved is taken back and announced again too (see membershipCorrection).
+   *
+   * With `known_entry`, the start of a meter already active in its operation is put right instead:
+   * one event, nothing taken back (see knownEntryCorrection).
+   */
+  async updateFutureMeterData(
+    row: MeterData,
+    changes: FutureMeterDataChanges,
+    neighbours: MeterDataNeighbours,
+    query_runner?: QueryRunner,
+    known_entry = false,
+  ): Promise<MeterData> {
+    const manager = query_runner ? query_runner.manager : this.dataSource.manager;
+    const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
+    const ean = row.meter.EAN;
+    await this.assertReferencesInCommunity(ean, changes, internal_community_id, manager);
+    // Read under the lock the check above holds, before the save: the record may move past its
+    // former start, and it must not count among its own successors.
+    const later = await this.recordsAfter(ean, row.start_date, internal_community_id, manager);
+
+    const before = { ...row } as MeterData;
+    const changed = Object.entries(withGrdProvenance(changes)).filter(([, value]) => value !== undefined);
+    const saved = await manager.save(MeterData, Object.assign(row, Object.fromEntries(changed)));
+
+    const { previous } = neighbours;
+    if (previous && saved.start_date !== before.start_date) {
+      // The previous configuration ends the day before this one starts, so it follows. One that
+      // ended earlier on its own keeps its end, unless this one now starts before it.
+      const followed = previous.end_date === addDaysISO(before.start_date, -1);
+      if (followed || previous.end_date === null || previous.end_date >= saved.start_date) {
+        await manager.update(MeterData, { id: previous.id }, { end_date: addDaysISO(saved.start_date, -1) });
+      }
+    }
+
+    if (known_entry && saved.sharing_operation) {
+      if (saved.start_date !== before.start_date) {
+        const snapshot = { ...snapshotOf(ean, saved), effective_date: saved.start_date };
+        const event = knownEntryCorrection(internal_community_id, saved.sharing_operation.id, snapshot, before.start_date, randomUUID());
+        await this.recordCorrection([event], query_runner);
+      }
+      return saved;
+    }
+    await this.recordCorrection(
+      membershipCorrection(
+        internal_community_id,
+        crossings(ean, [previous, before, ...later]),
+        crossings(ean, [previous, saved, ...later]),
+        { taken_back: "configuration_deleted", announced: "configuration" },
+        randomUUID(),
+      ),
+      query_runner,
+    );
+    return saved;
+  }
+
+  /**
+   * Re-derives the membership after a configuration of a meter was deleted (a scheduled change
+   * undone, with or without reopening its predecessor) and records the difference, as one
+   * correction (one `correction_id`), from the previous record to the end of the timeline.
    * `deleted` must carry its `sharing_operation` relation.
    */
   async recordMembershipAfterDeletion(deleted: MeterData, ean: string, query_runner?: QueryRunner): Promise<void> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
     const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
-    const latest = await manager.findOne(MeterData, {
-      where: { meter: { EAN: ean } },
-      order: { start_date: "DESC" },
-      relations: { sharing_operation: true, member: true },
-    });
+    // The timeline is read below: under the lock, for a caller that did not take it.
+    await this.lockMeters([ean], internal_community_id, manager);
+    const { previous } = await this.getMeterDataNeighbours(ean, deleted.start_date, query_runner);
+    const later = await this.recordsAfter(ean, deleted.start_date, internal_community_id, manager);
     // A predecessor left closed before the deleted start no longer covers it: the meter is in no
     // operation from that date on.
-    const covers = latest !== null && (latest.end_date === null || latest.end_date >= deleted.start_date);
-    const operationAfter = covers ? (latest.sharing_operation?.id ?? null) : null;
-    await this.recordMembership(
-      internal_community_id,
-      deleted.sharing_operation?.id ?? null,
-      operationAfter,
-      { ...(latest ?? deleted), start_date: deleted.start_date } as MeterData,
-      ean,
-      "configuration_deleted",
+    const covers = previous !== null && (previous.end_date === null || previous.end_date >= deleted.start_date);
+    const uncovered = { ...(previous ?? deleted), sharing_operation: null, start_date: deleted.start_date } as MeterData;
+    await this.recordCorrection(
+      membershipCorrection(
+        internal_community_id,
+        crossings(ean, [previous, deleted, ...later]),
+        crossings(ean, covers ? [previous, ...later] : [previous, uncovered, ...later]),
+        { taken_back: "configuration_deleted", announced: "configuration_deleted" },
+        randomUUID(),
+      ),
       query_runner,
     );
+  }
+
+  /** The meter's records that start after `start_date`, oldest first, with their operation and holder. */
+  private async recordsAfter(ean: string, start_date: string, community_id: number, manager: EntityManager): Promise<MeterData[]> {
+    return manager.find(MeterData, {
+      where: { meter: { EAN: ean }, community: { id: community_id }, start_date: MoreThan(start_date) },
+      order: { start_date: "ASC" },
+      relations: { sharing_operation: true, member: true },
+    });
+  }
+
+  private async recordCorrection(events: OutboxEventInput[], query_runner?: QueryRunner): Promise<void> {
+    for (const event of events) {
+      await this.outbox.append(event, query_runner);
+    }
   }
 
   private async recordMembership(
@@ -339,30 +478,18 @@ export class MeterRepository implements IMeterRepository {
     ean: string,
     reason: MeterMembershipReason,
     query_runner?: QueryRunner,
+    already_authorised = false,
   ): Promise<void> {
-    const events = membershipEvents(
-      id_community,
-      before,
-      after,
-      {
-        ean,
-        effective_date: row.start_date,
-        id_member: row.member?.id ?? null,
-        grd: row.grd ?? null,
-        injection_status: row.injection_status ?? null,
-        status: row.status ?? null,
-      },
-      reason,
-    );
-    for (const event of events) {
-      await this.outbox.append(event, query_runner);
-    }
+    const snapshot = { ...snapshotOf(ean, row), effective_date: row.start_date };
+    const events = membershipEvents(id_community, before, after, snapshot, reason, already_authorised);
+    await this.recordCorrection(events, query_runner);
   }
 
   /**
    * Refuses a configuration that reaches outside the caller's community: a meter, holder or sharing
-   * operation of another community. This is the single writer of meter data, so the check covers
-   * every endpoint that writes one; each reports "not found" so it doesn't reveal what exists elsewhere.
+   * operation of another community. Both writers of meter data (addMeterData and
+   * updateFutureMeterData) call it, so it covers every endpoint that writes one; each reports
+   * "not found" so it doesn't reveal what exists elsewhere.
    */
   private async assertReferencesInCommunity(
     ean: string,
@@ -370,7 +497,8 @@ export class MeterRepository implements IMeterRepository {
     community_id: number,
     manager: EntityManager,
   ): Promise<void> {
-    if (!(await manager.exists(Meter, { where: { EAN: ean, community: { id: community_id } } }))) {
+    // The check locks the timeline too, for a caller that did not (lockTimelines).
+    if ((await this.lockMeters([ean], community_id, manager)) === 0) {
       logger.warn({ operation: "addMeterData", ean }, "Meter not found in the caller's community");
       throw new AppError(METER_ERRORS.ADD_METER_DATA.METER_NOT_FOUND, 400);
     }
@@ -404,6 +532,49 @@ export class MeterRepository implements IMeterRepository {
   }
 
   /**
+   * The open records (`openRecords` in src/shared/meter/completeness.ts: not ended today) of each
+   * meter, with their holder, in the caller's community: what a list needs to judge its rows'
+   * `missing_fields`. One query for a whole page. A meter that has none is absent from the map.
+   */
+  async getOpenRecords(eans: string[], query_runner?: QueryRunner): Promise<Map<string, MeterData[]>> {
+    const result = new Map<string, MeterData[]>();
+    if (eans.length === 0) return result;
+    const manager = query_runner ? query_runner.manager : this.dataSource.manager;
+    const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
+    const rows = await manager
+      .createQueryBuilder(MeterData, "md")
+      .leftJoin("md.meter", "ref_meter")
+      .addSelect("ref_meter.EAN")
+      .leftJoinAndSelect("md.member", "ref_member")
+      .where("md.meter IN (:...eans)", { eans })
+      .andWhere("md.community = :community_id", { community_id: internal_community_id })
+      .andWhere("(md.end_date IS NULL OR md.end_date >= CAST(:today AS date))", { today: appTodayISO() })
+      .orderBy("md.start_date", "ASC")
+      .addOrderBy("md.id", "ASC")
+      .getMany();
+    for (const row of rows) {
+      const records = result.get(row.meter.EAN);
+      if (records) records.push(row);
+      else result.set(row.meter.EAN, [row]);
+    }
+    return result;
+  }
+
+  /**
+   * Fills empty fields of a record in place, without creating a period: `PATCH /meters/data/complete`.
+   * The caller locked the timeline and checked that each field was empty. No membership event: the
+   * operation and the dates do not change.
+   */
+  async completeMeterDataRecord(ean: string, id_meter_data: number, changes: FutureMeterDataChanges, query_runner?: QueryRunner): Promise<void> {
+    const manager = query_runner ? query_runner.manager : this.dataSource.manager;
+    const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
+    await this.assertReferencesInCommunity(ean, changes, internal_community_id, manager);
+    const values = Object.fromEntries(Object.entries(withGrdProvenance(changes)).filter(([, value]) => value !== undefined));
+    if (Object.keys(values).length === 0) return;
+    await manager.update(MeterData, { id: id_meter_data, community: { id: internal_community_id } }, values as QueryDeepPartialEntity<MeterData>);
+  }
+
+  /**
    * Whether an EAN is already registered, in ANY community — deliberately unscoped: the EAN is the
    * meter table's primary key, so a meter can exist only once platform-wide. Creating a meter must
    * be refused when another community holds it; otherwise `save()` would load that row by its key
@@ -415,19 +586,28 @@ export class MeterRepository implements IMeterRepository {
   }
 
   async areMetersInCommunity(eans: string[], query_runner?: QueryRunner): Promise<boolean> {
+    return (await this.lockTimelines(eans, query_runner)) === eans.length;
+  }
+
+  async lockTimelines(eans: string[], query_runner?: QueryRunner): Promise<number> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
     const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
+    return this.lockMeters(eans, internal_community_id, manager);
+  }
 
-    if (eans.length === 0) return true;
-
-    const count = await manager.count(Meter, {
-      where: {
-        EAN: In(eans),
-        community: { id: internal_community_id },
-      },
-    });
-
-    return count === eans.length;
+  /**
+   * ORDER BY makes two bulk writers take their locks in the same order, so neither waits for the
+   * other. NO KEY UPDATE rather than UPDATE: it keeps out another writer of the timeline, not the
+   * foreign-key check of every row that names the meter (a consumption import would then hold it,
+   * or wait for it, for thousands of readings).
+   */
+  private async lockMeters(eans: string[], community_id: number, manager: EntityManager): Promise<number> {
+    if (eans.length === 0) return 0;
+    const locked: unknown[] = await manager.query(
+      "SELECT ean FROM meter WHERE ean = ANY($1::varchar[]) AND id_community = $2 ORDER BY ean FOR NO KEY UPDATE",
+      [eans, community_id],
+    );
+    return locked.length;
   }
 
   async getLastMeterData(ean: string, query_runner?: QueryRunner): Promise<MeterData | null> {
@@ -613,17 +793,16 @@ export class MeterRepository implements IMeterRepository {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
     const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
 
-    // 1. Create Address
+    // 1. Create the Address, when there is one: a meter may be recorded without it (NULL).
     // Using manager.create allows TypeORM to handle the DTO structure for Address
-    const address = addressWithPin(manager, meterDto.address);
-    const savedAddress = await manager.save(address);
+    const savedAddress = meterDto.address ? await manager.save(addressWithPin(manager, meterDto.address)) : null;
 
     // 2. Create Physical Meter
     const meter = manager.create(Meter, {
       EAN: meterDto.EAN,
-      meter_number: meterDto.meter_number,
+      meter_number: meterDto.meter_number ?? null,
       tarif_group: meterDto.tarif_group,
-      phases_number: meterDto.phases_number,
+      phases_number: meterDto.phases_number ?? null,
       reading_frequency: meterDto.reading_frequency,
       address: savedAddress,
       community: { id: internal_community_id },
@@ -659,26 +838,31 @@ export class MeterRepository implements IMeterRepository {
     return result;
   }
 
-  async updateMeter(update_meter: UpdateMeterDTO, query_runner?: QueryRunner): Promise<{ result: UpdateResult; address_id: number }> {
+  async updateMeter(
+    EAN: string,
+    changes: MeterChanges,
+    query_runner?: QueryRunner,
+  ): Promise<{ result: UpdateResult; address_id: number | null | undefined }> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
     const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
-    const address = addressWithPin(manager, update_meter.address);
-    const savedAddress = await manager.save(address);
-    const result = await manager.update(
-      Meter,
-      {
-        EAN: update_meter.EAN,
-        community: { id: internal_community_id },
-      },
-      {
-        address: savedAddress,
-        meter_number: update_meter.meter_number,
-        tarif_group: update_meter.tarif_group,
-        phases_number: update_meter.phases_number,
-        reading_frequency: update_meter.reading_frequency,
-      },
-    );
-    return { result, address_id: savedAddress.id };
+    const values: QueryDeepPartialEntity<Meter> = {};
+    if (changes.meter_number !== undefined) values.meter_number = changes.meter_number;
+    if (changes.phases_number !== undefined) values.phases_number = changes.phases_number;
+    if (changes.tarif_group !== undefined) values.tarif_group = changes.tarif_group;
+    if (changes.reading_frequency !== undefined) values.reading_frequency = changes.reading_frequency;
+    // A new address is a NEW row: an address row may be shared, and editing it in place would move
+    // every meter and member at it. Null clears the meter's address.
+    let address_id: number | null | undefined = undefined;
+    if (changes.address === null) {
+      values.address = null;
+      address_id = null;
+    } else if (changes.address !== undefined) {
+      const savedAddress = await manager.save(addressWithPin(manager, changes.address));
+      values.address = savedAddress;
+      address_id = savedAddress.id;
+    }
+    const result = await manager.update(Meter, { EAN, community: { id: internal_community_id } }, values);
+    return { result, address_id };
   }
   /**
    * Repoint a meter at a new address, touching nothing else.
@@ -708,9 +892,9 @@ export class MeterRepository implements IMeterRepository {
 
     return manager.findOne(MeterData, {
       where: { id, community: { id: internal_community_id } },
-      // meter: the service reads latest_meter_data.meter.EAN; sharing_operation: deleting the row
+      // meter: the service reads its EAN; sharing_operation and member: deleting or editing the row
       // can take the meter out of its operation, which is recorded as a membership event.
-      relations: ["meter", "sharing_operation"],
+      relations: ["meter", "sharing_operation", "member"],
     });
   }
   async activePreviousInactiveMeterData(
@@ -720,6 +904,7 @@ export class MeterRepository implements IMeterRepository {
     query_runner?: QueryRunner,
   ): Promise<UpdateResult> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
+    const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
 
     /**
      * Logic: Find the record for this meter where its end_date
@@ -729,6 +914,7 @@ export class MeterRepository implements IMeterRepository {
     const previousRecord = await manager.findOne(MeterData, {
       where: {
         meter: { EAN: ean },
+        community: { id: internal_community_id },
         end_date: prevEndDate,
       },
     });
@@ -766,6 +952,56 @@ export class MeterRepository implements IMeterRepository {
 }
 
 /**
+ * grd_source and grd_data_version describe the grd next to them, so the three move as one: a grd
+ * that is sent brings its own provenance (none sent = null, "origin unknown"), and a grd that is not
+ * sent leaves the stored provenance alone. A provenance sent without a grd would otherwise relabel a
+ * value it does not describe.
+ */
+function withGrdProvenance<T extends DeepPartial<MeterData>>(data: T): T {
+  const grd_sent = data.grd !== undefined;
+  // An emptied grd has no provenance: there is nothing left for it to describe.
+  const described = grd_sent && data.grd !== null;
+  return {
+    ...data,
+    grd_source: grd_sent ? (described ? (data.grd_source ?? null) : null) : undefined,
+    grd_data_version: grd_sent ? (described ? (data.grd_data_version ?? null) : null) : undefined,
+  };
+}
+
+/** What a membership event says of the configuration it comes from. */
+function snapshotOf(ean: string, row: MeterData): Omit<MembershipSnapshot, "effective_date"> {
+  return {
+    ean,
+    id_member: row.member?.id ?? null,
+    grd: row.grd ?? null,
+    injection_status: row.injection_status ?? null,
+    status: row.status ?? null,
+  };
+}
+
+/**
+ * The operation changes along consecutive configurations of a meter, in chronological order, each
+ * loaded with its `sharing_operation` and `member`. The first one is where the stretch starts from
+ * (null = nothing before); a null further on is skipped.
+ */
+function crossings(ean: string, rows: (MeterData | null)[]): MembershipCrossing[] {
+  let from = rows[0];
+  const result: MembershipCrossing[] = [];
+  for (const row of rows.slice(1)) {
+    if (row === null) continue;
+    result.push({
+      date: row.start_date,
+      before: from?.sharing_operation?.id ?? null,
+      after: row.sharing_operation?.id ?? null,
+      entering: snapshotOf(ean, row),
+      leaving: snapshotOf(ean, from ?? row),
+    });
+    from = row;
+  }
+  return result;
+}
+
+/**
  * Build an Address entity from a submitted DTO, stamping a supplied coordinate.
  *
  * `manager.create(Address, dto)` copies `latitude`/`longitude` but leaves
@@ -782,6 +1018,8 @@ function addressWithPin(manager: EntityManager, dto: CreateAddressDTO): Address 
   const has_pin = dto.latitude !== undefined && dto.longitude !== undefined;
   return manager.create(Address, {
     ...dto,
+    // A blank box is no box: NULL, as AddressRepository.addAddress stores it, never "".
+    supplement: dto.supplement?.trim() || undefined,
     geo_precision: has_pin ? AddressGeoPrecision.MANUAL : null,
     geo_source: has_pin ? "manual" : null,
     geocoded_at: has_pin ? new Date() : null,

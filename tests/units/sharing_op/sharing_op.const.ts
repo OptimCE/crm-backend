@@ -1,4 +1,5 @@
 import { jest } from "@jest/globals";
+import xlsx from "xlsx";
 import { SUCCESS } from "../../../src/shared/errors/errors.js";
 import type { SharingOpConsumption, SharingOperation } from "../../../src/modules/sharing_operations/domain/sharing_operation.models.js";
 import {
@@ -87,9 +88,26 @@ export const mockSharingOperationDTOJSON = JSON.parse(JSON.stringify(mockSharing
 export const mockSharingOperationPartialDTOJSON = JSON.parse(JSON.stringify(mockSharingOperationPartialDTO));
 export const mockSharingOpConsumptionDTOJSON = JSON.parse(JSON.stringify(mockSharingOpConsumptionDTO));
 
-export const mockFileBuffer = Buffer.from("mock-excel-content");
+/** A minimal RESA workbook: one « Prélèvement » column for EAN "123" on each of the three sheets. */
+function resaWorkbookBuffer(): Buffer {
+  const workbook = xlsx.utils.book_new();
+  for (const sheet of ["Brut Rep", "Partagé Rep", "Net Rep"]) {
+    const rows = [["", "Prélèvement 1"], ["EAN", "123"], [], [], ["2025-02-01T00:00:00+01:00", 1.5]];
+    xlsx.utils.book_append_sheet(workbook, xlsx.utils.aoa_to_sheet(rows), sheet);
+  }
+  return Buffer.from(xlsx.write(workbook, { type: "buffer", bookType: "xlsx" }));
+}
+
+export const mockFileBuffer = resaWorkbookBuffer();
 export const mockFileUpload = {
   buffer: mockFileBuffer,
+  originalname: "data.xlsx",
+  mimetype: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  size: 1024,
+};
+/** Text that is neither RESA's workbook nor an ORES file. */
+export const mockUnknownFileUpload = {
+  buffer: Buffer.from("mock-excel-content"),
   originalname: "data.xlsx",
   mimetype: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   size: 1024,
@@ -499,6 +517,25 @@ export const testCasesAddData = [
     orgs: ORGS_ADMIN,
     expected_error_code: SUCCESS,
     expected_data: "success",
+    mocks: {
+      sharingOpRepo: {
+        getSharingOperationById: jest.fn(() => Promise.resolve(mockSharingOperationEntity)),
+        getAuthorizedEans: jest.fn(() => Promise.resolve(new Set(["123"]))),
+        addConsumptions: jest.fn(() => Promise.resolve({})),
+      },
+      meterRepo: {
+        addMeterConsumptions: jest.fn(() => Promise.resolve({})),
+      },
+    },
+  },
+  {
+    description: "Fail (neither RESA's workbook nor an ORES file)",
+    body: { id_sharing_operation: 1 },
+    file: mockUnknownFileUpload,
+    status_code: 400,
+    orgs: ORGS_ADMIN,
+    expected_error_code: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.UNKNOWN_FILE_FORMAT.errorCode,
+    expected_data: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.UNKNOWN_FILE_FORMAT.message,
     mocks: {
       sharingOpRepo: {
         getSharingOperationById: jest.fn(() => Promise.resolve(mockSharingOperationEntity)),

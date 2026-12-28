@@ -109,7 +109,7 @@ export function meter(m: Meter): Record<string, unknown> {
     meter_number: m.meter_number ?? null,
     community: ref(m.community as unknown as Ref),
     tarif_group: m.tarif_group,
-    phases_number: m.phases_number,
+    phases_number: m.phases_number ?? null,
     reading_frequency: m.reading_frequency,
     address: address(m.address),
     history: (m.meter_data ?? []).map(meterData),

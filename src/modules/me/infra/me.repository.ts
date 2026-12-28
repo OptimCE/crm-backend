@@ -18,6 +18,7 @@ import type { IAuthContextRepository } from "../../../shared/context/i-authconte
 import { applyFilters, applySorts, FilterDef, SortDef } from "../../../shared/database/filters.js";
 import { DeleteResult, QueryRunner, SelectQueryBuilder } from "typeorm";
 import { User, UserMemberLink } from "../../users/domain/user.models.js";
+import { memberIncompleteSql } from "../../../shared/member/completeness.js";
 import { withUserScope } from "../../../shared/database/withUser.js";
 import { getContext } from "../../../shared/middlewares/context.js";
 import { Document } from "../../documents/domain/document.models.js";
@@ -51,6 +52,10 @@ export class MeRepository implements IMeRepository {
     {
       key: "community_name",
       apply: (qb, val) => qb.andWhere("community.name LIKE :community_name", { community_name: `%${val}%` }),
+    },
+    {
+      key: "incomplete",
+      apply: (qb, val) => qb.andWhere(`${val ? "" : "NOT "}${memberIncompleteSql("member")}`),
     },
   ];
 
@@ -180,10 +185,13 @@ export class MeRepository implements IMeRepository {
     const qb = manager
       .createQueryBuilder(Member, "member")
       .leftJoinAndSelect("member.individual_details", "individual_details")
+      .leftJoinAndSelect("individual_details.manager", "individual_manager")
       .leftJoinAndSelect("member.company_details", "company_details")
+      .leftJoinAndSelect("company_details.manager", "company_manager")
       .innerJoinAndSelect("member.community", "community")
-      .innerJoinAndSelect("member.home_address", "home_address")
-      .innerJoinAndSelect("member.billing_address", "billing_address")
+      // LEFT: an address is optional, and an inner join would hide the member altogether.
+      .leftJoinAndSelect("member.home_address", "home_address")
+      .leftJoinAndSelect("member.billing_address", "billing_address")
       .innerJoin(UserMemberLink, "uml", "uml.id_member = member.id")
       .where("member.id = :id", { id: id });
     withUserScope(qb, "uml");
@@ -195,11 +203,14 @@ export class MeRepository implements IMeRepository {
 
     let qb = manager
       .createQueryBuilder(Member, "member")
-      .innerJoinAndSelect("member.home_address", "home_address")
-      .innerJoinAndSelect("member.billing_address", "billing_address")
+      // LEFT: an address is optional, and an inner join would hide the member altogether.
+      .leftJoinAndSelect("member.home_address", "home_address")
+      .leftJoinAndSelect("member.billing_address", "billing_address")
       .innerJoinAndSelect("member.community", "community")
       .leftJoinAndSelect("member.individual_details", "individual_details")
       .leftJoinAndSelect("member.company_details", "company_details")
+      // Read by `memberMissingFields`: a company without a manager is incomplete.
+      .leftJoinAndSelect("company_details.manager", "company_manager")
       // constraint: only members linked to the current user
       .innerJoin(UserMemberLink, "uml", "uml.id_member = member.id");
 

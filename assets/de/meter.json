@@ -21,10 +21,25 @@
     "status_follows_procedure": "Der Status dieses Zählers folgt seinem Verwaltungsverfahren: Er ändert sich mit dem Fortgang des Verfahrens (Inkrafttreten, Ablehnung), nicht von Hand"
   },
   "add_meter_data": {
-    "conflict_config_already_existing": "Für diesen Zeitraum sind bereits Zählerdaten vorhanden",
+    "conflict_config_already_existing": "Eine Konfiguration dieses Zählers beginnt bereits am {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}. Wählen Sie ein späteres Datum; wenn diese Konfiguration noch bevorsteht, können Sie sie auch bearbeiten oder löschen",
     "meter_not_found": "Zähler nicht gefunden",
     "member_not_found": "Mitglied nicht gefunden",
     "sharing_operation_not_found": "Teilungsoperation nicht gefunden"
+  },
+  "future_meter_data": {
+    "not_future": "Dieser Eintrag hat bereits begonnen: Nur sein Startdatum kann korrigiert werden",
+    "started_not_in_future": "Dieser Eintrag hat bereits begonnen: Sein Startdatum darf nicht nach dem heutigen Tag liegen",
+    "start_not_after_previous": "Das Startdatum muss nach dem {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}} liegen, dem Beginn des vorherigen Eintrags",
+    "start_not_before_next": "Das Startdatum muss vor dem {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}} liegen, dem Beginn des nächsten Eintrags",
+    "end_before_start": "Das Enddatum darf nicht vor dem Startdatum, dem {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, liegen",
+    "end_overlaps_next": "Der Eintrag muss vor dem {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}} enden, dem Beginn des nächsten Eintrags",
+    "only_record": "Dies ist der einzige Eintrag dieses Zählers: Er kann bearbeitet, aber nicht gelöscht werden. Um den Zähler zu entfernen, löschen Sie den Zähler selbst"
+  },
+  "complete_meter_data": {
+    "already_filled": "Das Feld „{{field}}“ dieses Zählers ist bereits ausgefüllt. Vervollständigen füllt nur leere Felder aus: Um einen Wert zu ändern, bearbeiten Sie den Zähler oder erfassen Sie eine datierte Änderung",
+    "dated_field": "Inhaber und Teilungsoperation werden nicht vervollständigt: Sie ändern sich zu einem Datum, über eine Aktualisierung der Zählerdaten",
+    "nothing_to_complete": "Es wurde kein zu vervollständigendes Feld gesendet",
+    "no_reference_record": "Dieser Zähler hat keinen laufenden oder kommenden Eintrag: Seine datierten Daten können nicht vervollständigt werden"
   },
   "get_meter": {
     "meter_not_found": "Zähler nicht gefunden"
@@ -33,6 +48,8 @@
     "database_update": "Beim Aktualisieren der Zählerdaten in der Datenbank ist ein Fehler aufgetreten"
   },
   "validation": {
+    "power_positive": "Eine ergänzte Leistung muss größer als 0 sein",
+    "power_not_negative": "Eine Leistung kann nicht negativ sein",
     "create_meter": {
       "phase_number_min_1": "Die Anzahl der Phasen muss mindestens 1 betragen",
       "ean_format": "Der EAN muss genau 18 Ziffern enthalten"

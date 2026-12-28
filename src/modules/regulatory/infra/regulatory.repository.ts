@@ -2,6 +2,7 @@ import { inject, injectable } from "inversify";
 import type { EntityManager, QueryRunner } from "typeorm";
 import { AppDataSource } from "../../../shared/database/database.connector.js";
 import { getContext } from "../../../shared/middlewares/context.js";
+import { appTodayISO } from "../../../shared/utils/date.utils.js";
 import { RegulatoryLinkStatus, RegulatoryStatus, RegulatorySubjectType } from "../domain/regulatory-link-status.models.js";
 import type { IRegulatoryRepository, RegulatoryStatusFilters } from "../domain/i-regulatory.repository.js";
 
@@ -18,8 +19,23 @@ const LIVE_STATUSES = [
   RegulatoryStatus.LEAVING,
 ];
 
-/** The procedure drives the meter's status: a live episode, or a refusal the manager has to act on. */
-const DRIVING_STATUSES = [...LIVE_STATUSES, RegulatoryStatus.REFUSED];
+/**
+ * Which of a subject's episodes in an operation says where it stands on a day,
+ * the lowest rank first, then the newest:
+ *   0  one in force, planned or over whose period covers the day (`valid_from`
+ *      to `valid_to`, the last day in; no `valid_from` covers nothing). A
+ *      refused or withdrawn one never does, whatever dates it kept;
+ *   1  any other live one: with no dates yet, or on other days;
+ *   2  one that is over, or refused;
+ *   3  a withdrawn one: only when there is nothing else.
+ * Live before closed whatever the ids: they do not always follow the order of
+ * the stays (a baseline may record a past one after the comeback was filed).
+ */
+const RANK_SQL =
+  "CASE WHEN (rls.regulatory_status IN (:...live) OR rls.regulatory_status = :ended) " +
+  "AND rls.valid_from <= CAST(:on AS DATE) AND (rls.valid_to IS NULL OR rls.valid_to >= CAST(:on AS DATE)) THEN 0 " +
+  "WHEN rls.regulatory_status IN (:...live) THEN 1 " +
+  "WHEN rls.regulatory_status IN (:ended, :refused) THEN 2 ELSE 3 END";
 
 /**
  * The scope every read shares: the request's community, and only while its
@@ -43,10 +59,11 @@ export class RegulatoryRepository implements IRegulatoryRepository {
 
   /**
    * DISTINCT ON keeps one row per subject and operation; the ORDER BY decides
-   * which: the episode whose authorised period covers `date` first (one with no
-   * `valid_from` was never authorised, so it covers nothing; `valid_to` is the
-   * last day in), then the newest. Never response-cached: the annexe writes this table straight into
-   * the database, so no route of the core would ever invalidate a cache.
+   * which: the one that says where the subject stands on `date`, or today on the
+   * Belgian calendar when none is given (`RANK_SQL`). So a meter in an operation
+   * reads as it is there today, whatever is filed for later. Never
+   * response-cached: the annexe writes this table straight into the database, so
+   * no route of the core would ever invalidate a cache.
    */
   async latestBySubject(filters: RegulatoryStatusFilters, query_runner?: QueryRunner): Promise<RegulatoryLinkStatus[]> {
     const { community_id } = getContext();
@@ -73,17 +90,21 @@ export class RegulatoryRepository implements IRegulatoryRepository {
     if (filters.subject_ref !== undefined && filters.subject_ref.length > 0) {
       qb.andWhere("rls.subject_ref IN (:...subject_refs)", { subject_refs: filters.subject_ref });
     }
-    qb.orderBy("rls.id_sharing_operation").addOrderBy("rls.subject_type").addOrderBy("rls.subject_ref");
-    if (filters.date !== undefined) {
-      qb.addOrderBy(
-        "CASE WHEN rls.valid_from IS NOT NULL AND rls.valid_from <= CAST(:on AS DATE) " +
-          "AND (rls.valid_to IS NULL OR rls.valid_to >= CAST(:on AS DATE)) THEN 0 ELSE 1 END",
-      ).setParameter("on", filters.date);
-    }
-    qb.addOrderBy("rls.id", "DESC");
-    return qb.getMany();
+    return qb
+      .orderBy("rls.id_sharing_operation")
+      .addOrderBy("rls.subject_type")
+      .addOrderBy("rls.subject_ref")
+      .addOrderBy(RANK_SQL)
+      .setParameters({ on: filters.date ?? appTodayISO(), live: LIVE_STATUSES, ended: RegulatoryStatus.ENDED, refused: RegulatoryStatus.REFUSED })
+      .addOrderBy("rls.id", "DESC")
+      .getMany();
   }
 
+  /**
+   * A withdrawn or ended comeback does not hand back a meter another episode still holds. A refusal
+   * holds it too, until a later episode follows; a withdrawn one does not count, as in
+   * latestBySubject: cancelling a comeback in its draft leaves the refusal to act on.
+   */
   async drivesMeter(id_sharing_operation: number, ean: string, query_runner?: QueryRunner): Promise<boolean> {
     const { community_id } = getContext();
     if (!community_id) {
@@ -92,10 +113,12 @@ export class RegulatoryRepository implements IRegulatoryRepository {
     const rows = (await this.manager(query_runner).query(
       `SELECT rls.regulatory_status ${SCOPE_SQL}` +
         "AND rls.id_sharing_operation = $3 AND rls.subject_type = $4 AND rls.subject_ref = $5 " +
-        "ORDER BY rls.id DESC LIMIT 1",
+        "ORDER BY rls.id DESC",
       [ADMINISTRATIVE_DOCUMENT_FEATURE, community_id, id_sharing_operation, RegulatorySubjectType.METER, ean],
     )) as { regulatory_status: number }[];
-    return rows.length > 0 && DRIVING_STATUSES.includes(Number(rows[0].regulatory_status));
+    const statuses = rows.map((row) => Number(row.regulatory_status));
+    const newest = statuses.find((status) => status !== RegulatoryStatus.WITHDRAWN);
+    return newest === RegulatoryStatus.REFUSED || statuses.some((status) => LIVE_STATUSES.includes(status));
   }
 
   async countLiveInOperation(id_sharing_operation: number, query_runner?: QueryRunner): Promise<number> {

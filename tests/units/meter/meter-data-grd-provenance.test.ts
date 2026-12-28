@@ -33,6 +33,7 @@ function fakeManager(latest: MeterData | null): {
   const saved: Record<string, unknown>[] = [];
   const manager = {
     exists: jest.fn(async () => true),
+    query: jest.fn(async () => [{ ean: "found and locked" }]),
     findOne: jest.fn(async () => (latest ? { ...latest } : null)),
     merge: jest.fn((_entity: unknown, target: Record<string, unknown>, source: Record<string, unknown>) => {
       for (const [key, value] of Object.entries(source)) {
@@ -93,10 +94,10 @@ describe("(Unit) MeterRepository.addMeterData - GRD provenance", () => {
       expect(provenance(row)).toEqual(["ores", "auto", "2026.10.0"]);
     });
 
-    it("inherits all three on an explicit null grd, which keeps its `??` inheritance", async () => {
+    it("empties all three on an explicit null grd: absent inherits, null empties, as every optional field", async () => {
       const row = await addMeterData(LATEST, { start_date: "2026-11-01", grd: null, grd_source: "manual" });
 
-      expect(provenance(row)).toEqual(["ores", "auto", "2026.10.0"]);
+      expect(provenance(row)).toEqual([null, null, null]);
     });
 
     it("stores nulls for a first configuration without a grd", async () => {

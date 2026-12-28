@@ -7,6 +7,7 @@ import { Pagination } from "../../../shared/dtos/ApiResponses.js";
 import { getContext } from "../../../shared/middlewares/context.js";
 import { AppError } from "../../../shared/middlewares/error.middleware.js";
 import logger from "../../../shared/monitor/logger.js";
+import { withSavepoint } from "../../../shared/transactional/savepoint.js";
 import type { IAuthContextRepository } from "../../../shared/context/i-authcontext.repository.js";
 import { User } from "../../users/domain/user.models.js";
 import { AUDIT_LOG_ERRORS } from "../shared/audit-log.errors.js";
@@ -30,54 +31,61 @@ export class AuditLogService implements IAuditLogService {
 
   async log(entry: AuditLogInputDTO, query_runner?: QueryRunner): Promise<void> {
     try {
-      const ctx = getContext();
-      let id_community: number | null = null;
-      let user_id: number | null = null;
-      let user_email: string | null = null;
-
-      if (entry.id_community !== undefined) {
-        id_community = entry.id_community;
-      } else if (ctx.community_id) {
-        try {
-          id_community = await this.auth_context_repository.getInternalCommunityId(query_runner);
-        } catch {
-          // Context references a community we can't resolve — log with null
-          // community rather than failing the caller. Still emits the row.
-          id_community = null;
-        }
-      }
-
-      if (ctx.user_id) {
-        const manager = query_runner ? query_runner.manager : this.dataSource.manager;
-        const user = await manager.findOne(User, {
-          where: { auth_user_id: ctx.user_id },
-          select: ["id", "email"],
-        });
-        if (user) {
-          user_id = user.id;
-          user_email = user.email;
-        }
-      }
-
-      await this.audit_log_repository.insert(
-        {
-          id_community,
-          action: entry.action,
-          source: entry.source ?? AUDIT_LOG_DEFAULT_SOURCE,
-          entity_type: entry.entity_type,
-          entity_id: entry.entity_id ?? null,
-          user_id,
-          user_email,
-          payload: entry.payload ?? {},
-        },
-        query_runner,
-      );
+      // A failed statement aborts the whole transaction, whatever JavaScript catches: on the caller's
+      // runner, only a savepoint keeps its business write committable.
+      await withSavepoint(query_runner, () => this.write(entry, query_runner));
     } catch (err) {
       // Audit must never break the caller's business write. We log loudly
       // here so dropped audits are visible in the application log even though
       // the caller proceeds normally.
       logger.error({ operation: "audit_log:log", error: err, entry }, "audit.log failed");
     }
+  }
+
+  /** Resolves the owner of the entry from the request, then inserts it. */
+  private async write(entry: AuditLogInputDTO, query_runner?: QueryRunner): Promise<void> {
+    const ctx = getContext();
+    let id_community: number | null = null;
+    let user_id: number | null = null;
+    let user_email: string | null = null;
+
+    if (entry.id_community !== undefined) {
+      id_community = entry.id_community;
+    } else if (ctx.community_id) {
+      try {
+        id_community = await this.auth_context_repository.getInternalCommunityId(query_runner);
+      } catch {
+        // Context references a community we can't resolve — log with null
+        // community rather than failing the caller. Still emits the row.
+        id_community = null;
+      }
+    }
+
+    if (ctx.user_id) {
+      const manager = query_runner ? query_runner.manager : this.dataSource.manager;
+      const user = await manager.findOne(User, {
+        where: { auth_user_id: ctx.user_id },
+        select: ["id", "email"],
+      });
+      if (user) {
+        user_id = user.id;
+        user_email = user.email;
+      }
+    }
+
+    await this.audit_log_repository.insert(
+      {
+        id_community,
+        action: entry.action,
+        source: entry.source ?? AUDIT_LOG_DEFAULT_SOURCE,
+        entity_type: entry.entity_type,
+        entity_id: entry.entity_id ?? null,
+        user_id,
+        user_email,
+        payload: entry.payload ?? {},
+      },
+      query_runner,
+    );
   }
 
   async list(query: AuditLogQueryDTO): Promise<[AuditLogDTO[], Pagination]> {

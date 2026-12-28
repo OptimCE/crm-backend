@@ -4,11 +4,13 @@ import { GLOBAL_ERRORS } from "../errors/errors.js";
 import { withError } from "../errors/dtos.errors.validation.js";
 import type { AddressGeoPrecision } from "./address.types.js";
 import { HOUSE_NUMBER_PATTERN, normaliseHouseNumber } from "./house-number.js";
+import { Trimmed } from "../member/blank.transform.js";
 /**
  * DTO for creating a new address.
  */
 export class CreateAddressDTO {
   @Expose()
+  @Trimmed()
   @IsString(withError(GLOBAL_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
   @IsNotEmpty(withError(GLOBAL_ERRORS.GENERIC_VALIDATION.EMPTY))
   street!: string;
@@ -45,12 +47,14 @@ export class CreateAddressDTO {
   number!: string;
 
   @Expose()
+  @Trimmed()
   @IsString(withError(GLOBAL_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
   @IsNotEmpty(withError(GLOBAL_ERRORS.GENERIC_VALIDATION.EMPTY))
   city!: string;
 
   @Expose()
   @Type(() => String)
+  @Trimmed()
   @IsString(withError(GLOBAL_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
   @IsNotEmpty(withError(GLOBAL_ERRORS.GENERIC_VALIDATION.EMPTY))
   postcode!: string;

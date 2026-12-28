@@ -56,6 +56,7 @@ member_routes.get(
   "/:id_member/link",
   /* #swagger.summary = 'Retrieve the member link status'
        #swagger.tags = ['Members']
+       #swagger.description = 'The link, or the pending invitation, of the account with this email. Without an email, of any account linked or invited to the member, the guardian of an individual aside.'
        #swagger.parameters['id_member'] = { $ref: '#/components/parameters/MemberId' }
        #swagger.responses[200] = { $ref: '#/components/responses/MemberLinkGetSuccess' }
        #swagger.responses[400] = { $ref: '#/components/responses/BadRequest' }
@@ -77,6 +78,7 @@ member_routes.post(
   "/",
   /* #swagger.summary = 'Create a new member'
        #swagger.tags = ['Members']
+       #swagger.description = 'Required: member_type, name, status and, for an individual, first_name. Any other field may be left out (or sent blank) and completed later: it is then listed in missing_fields. An address or a manager is given whole or not at all.'
        #swagger.requestBody = {
            required: true,
            content: {
@@ -105,6 +107,7 @@ member_routes.put(
   "/",
   /* #swagger.summary = 'Update a member'
        #swagger.tags = ['Members']
+       #swagger.description = 'A field left out is unchanged. An optional field sent null (or blank) is cleared, and an address or a manager sent null is detached. The name, the status and the first name of an individual cannot be cleared (422). A partial address or manager is merged into the current one; a member that has none needs a whole one (50015 for an address, 422 for a manager).'
        #swagger.requestBody = {
            required: true,
            content: {
@@ -161,6 +164,7 @@ member_routes.patch(
   "/invite",
   /* #swagger.summary = 'Invite an user to create a link with this member'
        #swagger.tags = ['Members']
+       #swagger.description = 'Without user_email, the invitation goes to the email on the record (the individual, or the manager of a company). Error 50014 when the record has none.'
        #swagger.requestBody = {
            required: true,
            content: {

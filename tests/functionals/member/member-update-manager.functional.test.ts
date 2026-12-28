@@ -272,11 +272,18 @@ describe("(Functional) PUT /members keeps and saves the member's manager", () =>
   describe("email", () => {
     const emailOfIndividual = (): Promise<unknown[]> => sqlRows("SELECT email FROM individual WHERE id = $1", [existingIndividualId]);
 
-    it("an empty email means 'not sent': the individual's email is left unchanged", async () => {
-      const response = await putMember({ id: existingIndividualId, email: "" });
+    it("left out of the body, the individual's email is unchanged", async () => {
+      const response = await putMember({ id: existingIndividualId, name: "Member One" });
 
       await expectSuccess(response);
       expect(await emailOfIndividual()).toEqual([{ email: "john@test.com" }]);
+    });
+
+    it("sent empty, it is cleared", async () => {
+      const response = await putMember({ id: existingIndividualId, email: "" });
+
+      await expectSuccess(response);
+      expect(await emailOfIndividual()).toEqual([{ email: null }]);
     });
 
     it("a malformed email is still refused", async () => {

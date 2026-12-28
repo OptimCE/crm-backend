@@ -1,8 +1,35 @@
 {
   "add_consumption_data": {
-    "ean_cell_not_text": "The EAN row of the file is stored as numbers, so Excel has already rounded off the last digits of the EANs. Nothing was imported: enter the EANs as text and upload the file again",
+    "ean_cell_not_text": "The EANs of the file are stored as numbers, so Excel has already rounded off their last digits. Nothing was imported: upload the original file without saving it in Excel, or enter the EANs as text",
     "database_add": "An error occurred while adding the consumption data to the database",
-    "no_meter_authorized": "No valid meter was found"
+    "no_meter_authorized": "No valid meter was found",
+    "unknown_file_format": "Unrecognised file format. Upload the RESA workbook (.xlsx) or one of the two ORES files (consumption or production, as .csv or .xlsx)",
+    "missing_columns": "The ORES file is missing columns: {{- value}}. Nothing was imported",
+    "decimal_unrecoverable": "Line {{value}}, column “{{- field}}”: Excel removed the decimal separator of this number and its value cannot be recovered with certainty. Nothing was imported: upload the original CSV file received from ORES",
+    "inconsistent_values": "Line {{value}}, column “{{- field}}”: the values of the file do not add up. Nothing was imported",
+    "duplicate_row": "Line {{value}}: the same line (EAN, quarter-hour and iteration) appears twice in the file. Nothing was imported",
+    "invalid_number": "Line {{value}}, column “{{- field}}”: the value is empty or not a number. Nothing was imported",
+    "invalid_timestamp": "Line {{value}}, column “{{- field}}”: the timestamp cannot be read or does not fall on a quarter-hour. Nothing was imported"
+  },
+  "normalize_consumptions": {
+    "ean_cell_not_text": "The EANs of {{- value}} are stored as numbers, so Excel has already rounded off their last digits. Use the original file, without saving it in Excel, or enter the EANs as text",
+    "unknown_file_format": "The format of {{- value}} is not recognised. The file can be RESA's workbook, one of ORES's files, or a table with one row per quarter-hour and one column per series (.csv or .xlsx)",
+    "missing_columns": "The ORES file is missing columns: {{- value}}",
+    "decimal_unrecoverable": "Line {{- value}}, column “{{- field}}”: Excel removed the decimal separator of this number and its value cannot be recovered with certainty. Use the original CSV file received from ORES",
+    "inconsistent_values": "Line {{- value}}, column “{{- field}}”: the values of the file do not add up",
+    "duplicate_row": "Line {{- value}}: this quarter-hour already appears in the file",
+    "invalid_number": "Line {{- value}}, column “{{- field}}”: the value is empty or not a number",
+    "ambiguous_number": "Line {{- value}}, column “{{- field}}”: this number can be read in two ways, because the file writes other decimals with the other separator. Use the same decimal separator everywhere",
+    "invalid_timestamp": "Line {{- value}}, column “{{- field}}”: the date cannot be read or does not fall on a quarter-hour",
+    "files_too_big": "The files are too large: 50 MB at most in total",
+    "file_count": "Send between one and three consumption files",
+    "different_periods": "The files must cover exactly the same period ({{- value}})",
+    "duplicate_series": "The same series appears twice: {{- value}}. Send each file only once, and give every column its own name",
+    "no_usable_series": "No consumption or injection series was found in {{- value}}",
+    "wrong_step": "The file must have one row per quarter-hour. Minutes found between two rows: {{- value}}",
+    "too_many_missing": "More than 5% of the quarter-hours are missing from the file, from {{- field}} on. Number missing: {{- value}}",
+    "too_many_cells": "The files hold more than 5 million values. Shorten the period or send fewer columns",
+    "workbook_too_large": "{{- value}} is too large to be read as an Excel workbook (about 2 million values at most). Save it as CSV"
   },
   "parse_excel_data": {
     "invalid_date_format": "A date in the file has an invalid format"
@@ -15,7 +42,8 @@
   "add_meter_to_sharing": {
     "sharing_operation_not_found": "The sharing operation could not be found",
     "meters_invalid": "One or more meters do not belong to the community",
-    "database_add": "An error occurred while adding the meter to the sharing operation in the database"
+    "database_add": "An error occurred while adding the meter to the sharing operation in the database",
+    "authorised_not_yet": "A meter can only be declared already authorised on a past date or today"
   },
   "create_sharing_operation": {
     "unknown_municipality": "One or more municipalities are unknown",
@@ -85,7 +113,7 @@
       "proximity_basis": "The field '{{field}}' must be of type 'ProximityBasis'"
     },
     "add_consumption_data": {
-      "file_too_big": "The file is too large (5MB maximum)",
+      "file_too_big": "The file is too large (50MB maximum)",
       "has_mime_type": "The file must be a CSV or Excel file"
     },
     "patch_meter_to_sharing_operation": {

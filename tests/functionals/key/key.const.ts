@@ -80,21 +80,21 @@ export const testCasesAddKey = [
     expected_data: "success",
   },
   {
-    description: "Fail - Validation Error (Sum != 1)",
+    description: "Fail - Invalid key (more than the injection)",
     body: {
       name: "Invalid Key",
       description: "Desc",
       iterations: [
         {
           number: 1,
-          energy_allocated_percentage: 0.7,
+          energy_allocated_percentage: 1.7,
           consumers: [{ name: "C1", energy_allocated_percentage: 1 }],
         },
       ],
     },
     orgs: ORGS_ADMIN,
     status_code: 422,
-    expected_error_code: KEY_ERRORS.VALIDATION.CREATE_KEY.ITERATION_SUM_1.errorCode,
+    expected_error_code: KEY_ERRORS.VALIDATION.INVALID_KEY.errorCode,
   },
 ];
 

@@ -568,7 +568,31 @@ export class AddMeterToSharingOperationDTO {
   @IsArray(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY))
   @IsNotEmpty(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.EMPTY))
   ean_list!: string[];
+  /**
+   * The GRD already authorises these meters in the operation since `date` (a community that existed
+   * before OptimCE): they are active from that day and no procedure is prepared. Refused for a date
+   * to come.
+   */
+  @Expose()
+  @IsOptional()
+  @IsBoolean(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.BOOLEAN))
+  already_authorised?: boolean;
 }
+
+// The MIME type is whatever the browser guessed from the extension (a .csv is
+// "application/vnd.ms-excel" where Excel is installed, sometimes "text/plain");
+// the service judges the file by its content anyway.
+export const CONSUMPTION_FILE_MIME_TYPES = [
+  "text/csv",
+  "application/csv",
+  "text/plain",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+];
+
+// 50 MB, nginx's client_max_body_size on /api/: a month of an ORES consumption
+// file is about 1 MB per meter (3 iterations of 2,976 quarter-hours).
+export const CONSUMPTION_FILE_MAX_BYTES = 50 * 1024 * 1024;
 
 /**
  * DTO for uploading consumption data (file upload).
@@ -581,11 +605,8 @@ export class AddConsumptionDataDTO {
   id_sharing_operation!: number;
 
   @Expose()
-  @HasMimeType(
-    ["text/csv", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
-    withError(SHARING_OPERATION_ERRORS.VALIDATION.ADD_CONSUMPTION_DATA.HAS_MIME_TYPE),
-  )
-  @MaxFileSize(5 * 1024 * 1024, withError(SHARING_OPERATION_ERRORS.VALIDATION.ADD_CONSUMPTION_DATA.FILE_TOO_BIG)) // 5MB limit
+  @HasMimeType(CONSUMPTION_FILE_MIME_TYPES, withError(SHARING_OPERATION_ERRORS.VALIDATION.ADD_CONSUMPTION_DATA.HAS_MIME_TYPE))
+  @MaxFileSize(CONSUMPTION_FILE_MAX_BYTES, withError(SHARING_OPERATION_ERRORS.VALIDATION.ADD_CONSUMPTION_DATA.FILE_TOO_BIG))
   @IsFile(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.FILE))
   @IsNotEmpty(withError(SHARING_OPERATION_ERRORS.GENERIC_VALIDATION.EMPTY))
   file!: Express.Multer.File;

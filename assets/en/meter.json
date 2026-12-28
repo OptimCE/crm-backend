@@ -21,10 +21,25 @@
     "status_follows_procedure": "This meter's status follows its administrative procedure: it changes as the procedure moves on (taking effect, refusal), not by hand"
   },
   "add_meter_data": {
-    "conflict_config_already_existing": "Meter data already exists for this period",
+    "conflict_config_already_existing": "A configuration of this meter already starts on {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}. Choose a later date; if that configuration is still to come, you can also edit or delete it",
     "meter_not_found": "Meter not found",
     "member_not_found": "Member not found",
     "sharing_operation_not_found": "Sharing operation not found"
+  },
+  "future_meter_data": {
+    "not_future": "This record has already started: only its start date can be corrected",
+    "started_not_in_future": "This record has already started: its start date cannot be after today",
+    "start_not_after_previous": "The start date must be after {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, when the previous record starts",
+    "start_not_before_next": "The start date must be before {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, when the next record starts",
+    "end_before_start": "The end date cannot be before the start date, {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}",
+    "end_overlaps_next": "The record must end before {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, when the next record starts",
+    "only_record": "This is the meter's only record: it can be edited, not deleted. To remove the meter, delete the meter itself"
+  },
+  "complete_meter_data": {
+    "already_filled": "The field \"{{field}}\" of this meter is already filled in. Completing only fills empty fields: to change a value, edit the meter or record a dated change",
+    "dated_field": "The holder and the sharing operation are not completed: they change on a date, through an update of the meter's data",
+    "nothing_to_complete": "No field to complete was sent",
+    "no_reference_record": "This meter has no current or upcoming record: its dated data cannot be completed"
   },
   "get_meter": {
     "meter_not_found": "Meter not found"
@@ -33,6 +48,8 @@
     "database_update": "An error occurred while updating the meter data in the database"
   },
   "validation": {
+    "power_positive": "A completed power must be greater than 0",
+    "power_not_negative": "A power cannot be negative",
     "create_meter": {
       "phase_number_min_1": "The number of phases must be at least 1",
       "ean_format": "The EAN must be exactly 18 digits"

@@ -31,17 +31,19 @@ export class Meter {
   EAN!: string;
 
   /**
-   * Physical meter number.
+   * Physical meter number. Null until somebody fills it in: a meter can be recorded with its
+   * core only (EAN, tariff group, reading frequency and its first record), see
+   * src/shared/meter/completeness.ts.
    */
-  @Column({ name: "meter_number", type: "varchar", length: 255 })
-  meter_number!: string;
+  @Column({ name: "meter_number", type: "varchar", length: 255, nullable: true })
+  meter_number!: string | null;
 
   /**
-   * Address of the meter.
+   * Address of the meter. Null until somebody fills it in, like the meter number.
    */
-  @ManyToOne(() => Address)
+  @ManyToOne(() => Address, { nullable: true })
   @JoinColumn({ name: "id_address" })
-  address!: Address;
+  address!: Address | null;
 
   /**
    * Tariff group (e.g. MONO_HOURLY).
@@ -50,10 +52,10 @@ export class Meter {
   tarif_group!: TarifGroup;
 
   /**
-   * Number of phases.
+   * Number of phases. Null until somebody fills it in.
    */
-  @Column({ name: "phases_number", type: "int" })
-  phases_number!: number;
+  @Column({ name: "phases_number", type: "int", nullable: true })
+  phases_number!: number | null;
 
   /**
    * Reading frequency (Quarter-hourly, Yearly, etc.).

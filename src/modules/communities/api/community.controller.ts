@@ -223,6 +223,9 @@ export class CommunityController {
     cachePattern("communities:detail", "none"),
     cachePattern("communities:public-detail", "none"),
     cachePattern("communities:sharing-operations", "community"),
+    // A key's conformity follows the community's regulator.
+    cachePattern("keys:list", "community"),
+    cachePattern("keys:detail", "community"),
   ])
   async updateCommunity(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const updated_community = await validateDto(UpdateCommunityDTO, req.body);

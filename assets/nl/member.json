@@ -17,14 +17,16 @@
   },
   "patch_member_link": {
     "member_not_found": "Het lid kon niet worden gevonden",
-    "database_add": "Er is een fout opgetreden bij het toevoegen van de uitnodiging aan de database"
+    "database_add": "Er is een fout opgetreden bij het toevoegen van de uitnodiging aan de database",
+    "member_without_email": "Dit lid heeft geen e-mailadres. Vul de fiche aan voordat u het uitnodigt."
   },
   "update_member": {
     "member_not_found": "Het lid kon niet worden gevonden",
     "database_save_address": "Er is een fout opgetreden bij het toevoegen/ophalen van het adres in de database",
     "database_save_member": "Er is een fout opgetreden bij het bijwerken van het lid in de database",
     "database_save_individual": "Er is een fout opgetreden bij het bijwerken van de persoon in de database",
-    "database_save_company": "Er is een fout opgetreden bij het bijwerken van het bedrijf in de database"
+    "database_save_company": "Er is een fout opgetreden bij het bijwerken van het bedrijf in de database",
+    "address_incomplete": "Een adres moet volledig zijn: straat, huisnummer, postcode en gemeente."
   },
   "integrity": {
     "member_has_active_meters": "U kunt een lid met nog actieve meters niet deactiveren of verwijderen. Deactiveer eerst hun meters."

@@ -1,4 +1,13 @@
-import type { CreateKeyDTO, KeyDTO, KeyPartialDTO, KeyPartialQuery, UpdateKeyDTO } from "../api/key.dtos.js";
+import type {
+  CreateKeyDTO,
+  EvaluatedKeyDTO,
+  KeyConformityDTO,
+  KeyDTO,
+  KeyPartialDTO,
+  KeyPartialQuery,
+  KeyRulesDTO,
+  UpdateKeyDTO,
+} from "../api/key.dtos.js";
 import type { Pagination } from "../../../shared/dtos/ApiResponses.js";
 import type ExcelJS from "exceljs";
 
@@ -13,6 +22,16 @@ export interface IKeyService {
    * @returns Tuple of [KeyPartialDTO[], Pagination].
    */
   getPartialKeyList(query: KeyPartialQuery): Promise<[KeyPartialDTO[], Pagination]>;
+  /**
+   * Evaluates keys against the rules of the community's regulator. Saves nothing.
+   * @param keys - The keys, saved or not.
+   * @returns Their conformity, in the same order.
+   */
+  evaluateKeys(keys: EvaluatedKeyDTO[]): Promise<KeyConformityDTO[]>;
+  /**
+   * What the community's regulator allows in a key.
+   */
+  getKeyRules(): Promise<KeyRulesDTO>;
   /**
    * Retrieves details of a specific key.
    * @param key_id - ID of the key.

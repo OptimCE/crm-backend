@@ -1,8 +1,16 @@
+const path = require("path");
+
 module.exports = {
   microservice_name: process.env.MICROSERVICE_NAME,
   regulators: {
     // Must be provided in production (mounted shared JSON). No default: fail fast if unset.
     config_path: process.env.REGULATORS_CONFIG_PATH,
+  },
+  key_rules: {
+    // Mounted with the regulator list, in the same folder: no variable of its own to set.
+    config_path:
+      process.env.KEY_RULES_CONFIG_PATH ||
+      (process.env.REGULATORS_CONFIG_PATH ? path.join(path.dirname(process.env.REGULATORS_CONFIG_PATH), "key-rules.json") : undefined),
   },
   allowed_origin: process.env.ALLOWED_ORIGIN,
   server: {

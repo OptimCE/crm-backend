@@ -25,7 +25,51 @@ export const KeyParameters = {
   },
 };
 
+/** The conformity of a key that holds half the injection back at its first iteration. */
+const NON_STANDARD_EXAMPLE = {
+  status: "NON_STANDARD",
+  regulator: "BE-WAL-CWAPE",
+  reasons: [{ code: "INJECTION_NOT_FULL", severity: "NON_STANDARD", iteration: 1, params: { share: 0.5 } }],
+  iterations: [
+    { number: 1, type: "EGALITARIAN", injection_share: 0.5 },
+    { number: 2, type: "PRORATA", injection_share: 1 },
+  ],
+};
+
 export const KeyResponses = {
+  KeyConformitySuccess: {
+    description: "One conformity per key, in the order they were sent",
+    content: {
+      "application/json": {
+        schema: {
+          error_code: 0,
+          data: { type: "array", items: { $ref: "#/components/schemas/KeyConformityDTO" } },
+        },
+        example: { error_code: 0, data: [NON_STANDARD_EXAMPLE] },
+      },
+    },
+  },
+  KeyRulesSuccess: {
+    description: "What the community's regulator allows in a key",
+    content: {
+      "application/json": {
+        schema: {
+          error_code: 0,
+          data: { $ref: "#/components/schemas/KeyRulesDTO" },
+        },
+        example: {
+          error_code: 0,
+          data: {
+            regulator: "BE-WAL-CWAPE",
+            evaluated: true,
+            max_iterations: 3,
+            key_types: ["EGALITARIAN", "SPECIFIC", "PRORATA"],
+            reference: { document: "CD-23d27-CWaPE-0928", date: "2023-04-27", url: "https://www.cwape.be/" },
+          },
+        },
+      },
+    },
+  },
   KeyListSuccess: {
     description: "Successful list of keys",
     content: {

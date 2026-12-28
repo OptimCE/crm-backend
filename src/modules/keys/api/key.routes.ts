@@ -30,6 +30,54 @@ key_router.get(
   roleChecker(Role.GESTIONNAIRE),
   key_controller.getKeysList.bind(key_controller),
 );
+// Get what the community's regulator allows in a key (/conformity/rules)
+key_router.get(
+  "/conformity/rules",
+  /* #swagger.summary = 'Get the rules of the regulator for keys'
+       #swagger.tags = ['Keys']
+       #swagger.responses[200] = { $ref: '#/components/responses/KeyRulesSuccess' }
+       #swagger.responses[400] = { $ref: '#/components/responses/BadRequest' }
+       #swagger.responses[401] = { $ref: '#/components/responses/Unauthorized' }
+       #swagger.responses[403] = { $ref: '#/components/responses/Forbidden' }
+       #swagger.security = [{
+            "UserIdChecker": [],
+            "CommunityIdChecker": [],
+            "MinRoleChecker": []
+       }]
+    */
+  idChecker(),
+  communityIdChecker(),
+  roleChecker(Role.GESTIONNAIRE),
+  key_controller.getKeyRules.bind(key_controller),
+);
+// Post evaluate keys without saving them (/conformity)
+key_router.post(
+  "/conformity",
+  /* #swagger.summary = 'Evaluate keys against the rules of the regulator'
+       #swagger.tags = ['Keys']
+       #swagger.requestBody = {
+           required: true,
+           content: {
+               "application/json": {
+                   schema: { $ref: "#/components/schemas/EvaluateKeysDTO" }
+               }
+           }
+       }
+       #swagger.responses[200] = { $ref: '#/components/responses/KeyConformitySuccess' }
+       #swagger.responses[400] = { $ref: '#/components/responses/BadRequest' }
+       #swagger.responses[401] = { $ref: '#/components/responses/Unauthorized' }
+       #swagger.responses[403] = { $ref: '#/components/responses/Forbidden' }
+       #swagger.security = [{
+            "UserIdChecker": [],
+            "CommunityIdChecker": [],
+            "MinRoleChecker": []
+       }]
+    */
+  idChecker(),
+  communityIdChecker(),
+  roleChecker(Role.GESTIONNAIRE),
+  key_controller.evaluateKeys.bind(key_controller),
+);
 // Get a detailed key (/:id)
 key_router.get(
   "/:id",

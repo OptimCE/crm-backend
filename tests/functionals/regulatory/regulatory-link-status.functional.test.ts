@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
+import { readFile } from "node:fs/promises";
 import type { DataSource } from "typeorm";
 import { useFunctionalTestDb } from "../../utils/test.functional.wrapper.js";
 import { RegulatoryStatus, RegulatorySubjectType } from "../../../src/modules/regulatory/domain/regulatory-link-status.models.js";
@@ -18,6 +19,8 @@ interface Episode {
   to: string | null;
   subject_type?: RegulatorySubjectType;
   subject_ref?: string;
+  /** The stay in the dossier; the column's default (1) when absent, as an older annexe leaves it. */
+  no?: number;
 }
 
 /** The annexe's write: an episode insert, exactly as its effects port issues it. */
@@ -26,9 +29,18 @@ async function insert(e: Episode): Promise<void> {
     await db()
   ).query(
     `INSERT INTO regulatory_link_status
-       (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, regulatory_status, valid_from, valid_to)
-     VALUES (1, $1, $2, $3, $4, $5, $6, $7)`,
-    [e.op, e.subject_type ?? RegulatorySubjectType.METER, e.subject_ref ?? EAN, e.dossier, e.status, e.from, e.to],
+       (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, regulatory_status, valid_from, valid_to${e.no === undefined ? "" : ", episode_no"})
+     VALUES (1, $1, $2, $3, $4, $5, $6, $7${e.no === undefined ? "" : ", $8"})`,
+    [
+      e.op,
+      e.subject_type ?? RegulatorySubjectType.METER,
+      e.subject_ref ?? EAN,
+      e.dossier,
+      e.status,
+      e.from,
+      e.to,
+      ...(e.no === undefined ? [] : [e.no]),
+    ],
   );
 }
 
@@ -107,6 +119,78 @@ describe("(Functional) regulatory_link_status", () => {
     await expect(insert({ op: 1, dossier: 10, status: RegulatoryStatus.TO_NOTIFY, from: null, to: null })).rejects.toThrow(
       /uq_regulatory_link_episode/,
     );
+  });
+
+  describe("several stays of a meter in one dossier (episode_no)", () => {
+    const first = { op: 1, dossier: 10, status: RegulatoryStatus.ENDED, from: "2026-01-01", to: "2026-05-31" };
+
+    it("takes one row per stay, the one that gives no number being the first", async () => {
+      await insert(first);
+      await insert({ op: 1, dossier: 10, status: RegulatoryStatus.ACTIVE, from: "2026-09-01", to: null, no: 2 });
+
+      const stays = await (
+        await db()
+      ).query("SELECT episode_no, regulatory_status FROM regulatory_link_status WHERE id_dossier_origin = 10 ORDER BY id");
+      expect(stays).toEqual([
+        { episode_no: 1, regulatory_status: RegulatoryStatus.ENDED },
+        { episode_no: 2, regulatory_status: RegulatoryStatus.ACTIVE },
+      ]);
+    });
+
+    it("refuses the same stay twice, and a stay below 1", async () => {
+      await insert({ ...first, no: 2 });
+      await expect(insert({ ...first, no: 2 })).rejects.toThrow(/uq_regulatory_link_episode/);
+      await expect(insert({ ...first, no: 0 })).rejects.toThrow(/ck_regulatory_link_episode_no/);
+    });
+
+    it.each([RegulatoryStatus.PENDING_GRD, RegulatoryStatus.PENDING_REGULATOR, RegulatoryStatus.AUTHORIZED, RegulatoryStatus.ACTIVE])(
+      "refuses a second stay (status %s) that overlaps the first",
+      async (status) => {
+        await insert({ ...first, status: RegulatoryStatus.ACTIVE });
+        await expect(insert({ op: 1, dossier: 10, status, from: "2026-05-31", to: null, no: 2 })).rejects.toThrow(/ex_regulatory_link_one_operation/);
+        await insert({ op: 1, dossier: 10, status, from: "2026-06-01", to: null, no: 2 }); // the day after: no overlap
+      },
+    );
+  });
+
+  describe("database_script/2026-12-24_regulatory_episode_no.sql", () => {
+    const shape = async (): Promise<unknown> => ({
+      columns: await (
+        await db()
+      ).query(
+        `SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns
+          WHERE table_name = 'regulatory_link_status' ORDER BY 1`,
+      ),
+      constraints: await (
+        await db()
+      ).query(
+        `SELECT conname, pg_get_constraintdef(oid) AS def FROM pg_constraint
+          WHERE conrelid = 'regulatory_link_status'::regclass ORDER BY 1`,
+      ),
+      alignment: await (await db()).query("SELECT pg_get_functiondef('align_meter_data_with_regulatory'::regproc) AS def"),
+    });
+
+    it("turns the released table into the one of tests/sql/init.sql, its rows being stay 1, and can run twice", async () => {
+      const expected = await shape();
+      // As released: the first alignment, no column (dropping it drops the constraints that name it),
+      // the key on three.
+      await (await db()).query(await readFile("database_script/2026-11-01_regulatory_meter_alignment.sql", "utf8"));
+      await (
+        await db()
+      ).query(
+        `ALTER TABLE regulatory_link_status DROP COLUMN episode_no;
+         ALTER TABLE regulatory_link_status ADD CONSTRAINT uq_regulatory_link_episode UNIQUE (id_dossier_origin, subject_type, subject_ref);`,
+      );
+      await insert({ op: 1, dossier: 10, status: RegulatoryStatus.ACTIVE, from: "2026-01-01", to: null });
+
+      const script = await readFile("database_script/2026-12-24_regulatory_episode_no.sql", "utf8");
+      await (await db()).query(script);
+      expect(await shape()).toEqual(expected);
+      await (await db()).query(script);
+      expect(await shape()).toEqual(expected);
+
+      expect(await (await db()).query("SELECT episode_no FROM regulatory_link_status")).toEqual([{ episode_no: 1 }]);
+    });
   });
 
   it("writing an effect emits no outbox event (no core -> annexe -> core loop)", async () => {

@@ -10,6 +10,41 @@ export const SHARING_OPERATION_ERRORS = {
     // fixed here: 70001 above is ALSO used by
     // PARSE_EXCEL_DATA.INVALID_DATE_FORMAT.
     EAN_CELL_NOT_TEXT: new LocalError(70040, "sharing_operation:add_consumption_data.ean_cell_not_text"),
+    // The ORES files (shared/consumption-files/). The service rebuilds each one
+    // with the line as `value` and the column as `field`, for the message.
+    UNKNOWN_FILE_FORMAT: new LocalError(70043, "sharing_operation:add_consumption_data.unknown_file_format"),
+    MISSING_COLUMNS: new LocalError(70044, "sharing_operation:add_consumption_data.missing_columns"),
+    DECIMAL_UNRECOVERABLE: new LocalError(70045, "sharing_operation:add_consumption_data.decimal_unrecoverable"),
+    INCONSISTENT_VALUES: new LocalError(70046, "sharing_operation:add_consumption_data.inconsistent_values"),
+    DUPLICATE_ROW: new LocalError(70047, "sharing_operation:add_consumption_data.duplicate_row"),
+    INVALID_NUMBER: new LocalError(70048, "sharing_operation:add_consumption_data.invalid_number"),
+    INVALID_TIMESTAMP: new LocalError(70049, "sharing_operation:add_consumption_data.invalid_timestamp"),
+  },
+  /**
+   * Consumption files turned into the canonical CSV (shared/consumption-files/normalize.ts).
+   * The first ones are the import's refusals, under its codes, in words that fit here:
+   * nothing is imported, other tables than the DSOs' are read, and there may be
+   * several files, so `value` names the one at fault.
+   */
+  NORMALIZE_CONSUMPTIONS: {
+    EAN_CELL_NOT_TEXT: new LocalError(70040, "sharing_operation:normalize_consumptions.ean_cell_not_text"),
+    UNKNOWN_FILE_FORMAT: new LocalError(70043, "sharing_operation:normalize_consumptions.unknown_file_format"),
+    MISSING_COLUMNS: new LocalError(70044, "sharing_operation:normalize_consumptions.missing_columns"),
+    DECIMAL_UNRECOVERABLE: new LocalError(70045, "sharing_operation:normalize_consumptions.decimal_unrecoverable"),
+    INCONSISTENT_VALUES: new LocalError(70046, "sharing_operation:normalize_consumptions.inconsistent_values"),
+    DUPLICATE_ROW: new LocalError(70047, "sharing_operation:normalize_consumptions.duplicate_row"),
+    INVALID_NUMBER: new LocalError(70048, "sharing_operation:normalize_consumptions.invalid_number"),
+    AMBIGUOUS_NUMBER: new LocalError(70048, "sharing_operation:normalize_consumptions.ambiguous_number"),
+    INVALID_TIMESTAMP: new LocalError(70049, "sharing_operation:normalize_consumptions.invalid_timestamp"),
+    FILES_TOO_BIG: new LocalError(75003, "sharing_operation:normalize_consumptions.files_too_big"),
+    FILE_COUNT: new LocalError(70054, "sharing_operation:normalize_consumptions.file_count"),
+    DIFFERENT_PERIODS: new LocalError(70055, "sharing_operation:normalize_consumptions.different_periods"),
+    DUPLICATE_SERIES: new LocalError(70056, "sharing_operation:normalize_consumptions.duplicate_series"),
+    NO_USABLE_SERIES: new LocalError(70057, "sharing_operation:normalize_consumptions.no_usable_series"),
+    WRONG_STEP: new LocalError(70058, "sharing_operation:normalize_consumptions.wrong_step"),
+    TOO_MANY_MISSING: new LocalError(70059, "sharing_operation:normalize_consumptions.too_many_missing"),
+    TOO_MANY_CELLS: new LocalError(70060, "sharing_operation:normalize_consumptions.too_many_cells"),
+    WORKBOOK_TOO_LARGE: new LocalError(70061, "sharing_operation:normalize_consumptions.workbook_too_large"),
   },
   PARSE_EXCEL_DATA: {
     INVALID_DATE_FORMAT: new LocalError(70001, "sharing_operation:parse_excel_data.invalid_date_format"),
@@ -23,6 +58,7 @@ export const SHARING_OPERATION_ERRORS = {
     SHARING_OPERATION_NOT_FOUND: new LocalError(70005, "sharing_operation:add_meter_to_sharing.sharing_operation_not_found"),
     METERS_INVALID: new LocalError(70006, "sharing_operation:add_meter_to_sharing.meters_invalid"),
     DATABASE_ADD: new LocalError(70007, "sharing_operation:add_meter_to_sharing.database_add"),
+    AUTHORISED_NOT_YET: new LocalError(70062, "sharing_operation:add_meter_to_sharing.authorised_not_yet"),
   },
   CREATE_SHARING_OPERATION: {
     DATABASE_ADD: new LocalError(70008, "sharing_operation:create_sharing_operation.database_add"),
@@ -47,7 +83,7 @@ export const SHARING_OPERATION_ERRORS = {
   PATCH_KEY_STATUS: {
     SHARING_OPERATION_NOT_FOUND: new LocalError(70010, "sharing_operation:patch_key_status.sharing_operation_not_found"),
     DATABASE_UPDATE: new LocalError(70011, "sharing_operation:patch_key_status.database_update"),
-    // 70041-70049 left free for the consumption-upload codes being added next to 70040.
+    // 70041-70049 and 70051-70061 are taken (consumption files, meter status, delete, territory); next free: 70062.
     ALLOCATION_KEY_NOT_FOUND: new LocalError(70050, "sharing_operation:patch_key_status.allocation_key_not_found"),
   },
   PATCH_METER_STATUS: {

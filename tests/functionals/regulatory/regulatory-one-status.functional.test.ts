@@ -29,14 +29,14 @@ async function subscribe(active: boolean): Promise<void> {
   );
 }
 
-async function episode(dossier: number, status: RegulatoryStatus, op = 1, ref = EAN, from: string | null = null): Promise<void> {
+async function episode(dossier: number, status: RegulatoryStatus, op = 1, ref = EAN, from: string | null = null, no = 1): Promise<void> {
   await (
     await db()
   ).query(
     `INSERT INTO regulatory_link_status
-       (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, regulatory_status, valid_from)
-     VALUES (1, $1, $2, $3, $4, $5, $6)`,
-    [op, RegulatorySubjectType.METER, ref, dossier, status, from],
+       (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, regulatory_status, valid_from, episode_no)
+     VALUES (1, $1, $2, $3, $4, $5, $6, $7)`,
+    [op, RegulatorySubjectType.METER, ref, dossier, status, from, no],
   );
 }
 
@@ -85,14 +85,47 @@ describe("(Functional) one status: the procedure drives a tracked meter", () => 
       });
     });
 
-    it.each([RegulatoryStatus.ENDED, RegulatoryStatus.WITHDRAWN])("is the manager's again once the newest episode is %s", async (status) => {
-      await subscribe(true);
-      await episode(10, RegulatoryStatus.ACTIVE, 1, EAN, "2025-01-01");
-      await episode(11, status);
+    /** The rows of one procedure (numbered) or of one procedure each: the same answer. */
+    describe.each<[string, (stay: number) => [dossier: number, no: number]]>([
+      ["one procedure", (stay): [number, number] => [10, stay + 1]],
+      ["one procedure each", (stay): [number, number] => [10 + stay, 1]],
+    ])("with several stays, held by %s", (_label, held) => {
+      const { TO_NOTIFY, PENDING_GRD, ACTIVE, LEAVING, ENDED, REFUSED, WITHDRAWN } = RegulatoryStatus;
 
-      const response = await send("patch", "/sharing_operations/meter", approve());
+      /** `stays`: their statuses, the oldest first. */
+      async function answer(stays: RegulatoryStatus[]): Promise<request.Response> {
+        await subscribe(true);
+        for (const [i, status] of stays.entries()) {
+          const [dossier, no] = held(i);
+          await episode(dossier, status, 1, EAN, i === 0 ? "2025-01-01" : null, no);
+        }
+        return send("patch", "/sharing_operations/meter", approve());
+      }
 
-      await expectWithLog(response, () => expect(response.status).toBe(200));
+      it.each<[string, RegulatoryStatus[]]>([
+        ["active, then ended", [ACTIVE, ENDED]],
+        ["active, then withdrawn", [ACTIVE, WITHDRAWN]],
+        ["leaving, then withdrawn", [LEAVING, WITHDRAWN]],
+        ["to notify, then withdrawn", [TO_NOTIFY, WITHDRAWN]],
+        ["pending, then withdrawn", [PENDING_GRD, WITHDRAWN]],
+        ["ended, then refused", [ENDED, REFUSED]],
+        ["refused, then withdrawn", [REFUSED, WITHDRAWN]],
+        ["refused, then withdrawn twice", [REFUSED, WITHDRAWN, WITHDRAWN]],
+      ])("is refused (409): %s", async (_stays, stays) => {
+        const response = await answer(stays);
+        await expectWithLog(response, () => expect(response.status).toBe(409));
+      });
+
+      it.each<[string, RegulatoryStatus[]]>([
+        ["every stay ended", [ENDED, ENDED]],
+        ["ended, then withdrawn", [ENDED, WITHDRAWN]],
+        ["every stay withdrawn", [WITHDRAWN, WITHDRAWN]],
+        ["refused, then ended", [REFUSED, ENDED]],
+        ["refused, ended, then withdrawn", [REFUSED, ENDED, WITHDRAWN]],
+      ])("is the manager's again: %s", async (_stays, stays) => {
+        const response = await answer(stays);
+        await expectWithLog(response, () => expect(response.status).toBe(200));
+      });
     });
 
     it("is the manager's while the module is off, whatever the core holds", async () => {

@@ -23,17 +23,21 @@ export class AppError extends Error {
   public readonly errorCode: number;
   public readonly field?: string;
   public readonly value?: unknown;
+  /** What the message alone cannot say, sent to the client as `details`. */
+  public readonly details?: unknown;
   /**
    * Creates a new AppError instance
    * @param error - LocalError object containing error code and message
    * @param statusCode - HTTP status code to return
+   * @param details - Optional structured explanation, sent to the client
    */
-  constructor(error: LocalError, statusCode: number) {
+  constructor(error: LocalError, statusCode: number, details?: unknown) {
     super(error.message);
     this.statusCode = statusCode;
     this.errorCode = error.errorCode;
     this.field = error.field;
     this.value = error.value;
+    this.details = details;
     Object.setPrototypeOf(this, new.target.prototype);
   }
 
@@ -68,11 +72,13 @@ export const errorHandler = (err: unknown, req: Request, res: Response, _next: N
   let statusCode: number = 500;
   let errorCode: number = GLOBAL_ERRORS.EXCEPTION.errorCode;
   let message: string = GLOBAL_ERRORS.EXCEPTION.message;
+  let details: unknown;
 
   if (appError || (err as { constructor: { name: string } }).constructor?.name === "AppError") {
     const e = err as AppError;
     statusCode = e.statusCode;
     errorCode = e.errorCode;
+    details = e.details;
     message = req.t(e.message, {
       field: e.field ?? "Field",
       value: e.value,
@@ -102,5 +108,5 @@ export const errorHandler = (err: unknown, req: Request, res: Response, _next: N
     path: req.path,
   });
 
-  res.status(statusCode).json(new myRes.ApiResponse(message, errorCode));
+  res.status(statusCode).json(new myRes.ApiResponse(message, errorCode, details));
 };

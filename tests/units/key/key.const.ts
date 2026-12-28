@@ -3,6 +3,7 @@ import { SUCCESS } from "../../../src/shared/errors/errors.js";
 import type { AllocationKey, Consumer, Iteration } from "../../../src/modules/keys/domain/key.models.js";
 import { toKeyDTO, toKeyPartialDTO } from "../../../src/modules/keys/shared/to_dto.js";
 import { KEY_ERRORS } from "../../../src/modules/keys/shared/key.errors.js";
+import { evaluateKey } from "../../../src/modules/keys/conformity/registry.js";
 import { ORGS_ADMIN } from "../../utils/shared.consts.js";
 import type { Community } from "../../../src/modules/communities/domain/community.models.js";
 
@@ -73,8 +74,10 @@ export const mockAllocKeyEntityFractionalShares: AllocationKey = {
   ],
 };
 
-export const mockKeyDTO = toKeyDTO(mockAllocKeyEntity);
-export const mockKeyPartialDTO = toKeyPartialDTO(mockAllocKeyEntity);
+// What the mocked repository says of the community (key.repository.mock.ts).
+const REGULATOR = "BE-WAL-CWAPE";
+export const mockKeyDTO = toKeyDTO(mockAllocKeyEntity, evaluateKey(mockAllocKeyEntity, REGULATOR));
+export const mockKeyPartialDTO = toKeyPartialDTO(mockAllocKeyEntity, evaluateKey(mockAllocKeyEntity, REGULATOR));
 
 // JSON compatible
 export const mockKeyDTOJSON = JSON.parse(JSON.stringify(mockKeyDTO));
@@ -192,7 +195,8 @@ export const testCasesDownloadKey = [
     orgs: ORGS_ADMIN,
     expected_error_code: SUCCESS,
     expected_data: mockKeyDTOJSON,
-    // Rows of the "Clef de répartition" sheet: [iteration n°, iteration %, consumer, consumer %]
+    // Rows of the "Clef de répartition" sheet: [iteration n°, injection %, consumer, consumer %].
+    // The injection reads as on screen: the share of what is still in reserve.
     expected_rows: [["1", "100%", "Consumer 1", "100%"]],
     // Note: Controller calls service.getKey(id) -> same as getKey logic currently
     mocks: {
@@ -211,8 +215,8 @@ export const testCasesDownloadKey = [
       ["1", "29%", "Consumer A", "7%"],
       ["1", "29%", "Consumer B", "57%"],
       ["1", "29%", "Consumer C", "PRORATA"],
-      ["2", "71%", "Consumer D", "14.2857%"],
-      ["2", "71%", "Consumer E", "85.7143%"],
+      ["2", "100%", "Consumer D", "14.2857%"],
+      ["2", "100%", "Consumer E", "85.7143%"],
     ],
     mocks: {
       keyRepo: {
@@ -314,30 +318,101 @@ export const testCasesAddKey = [
     mocks: {},
   },
   {
-    description: "Fail (Validation Error - Iteration number 4, at most 3 iterations)",
+    description: "Fail (Invalid key - 4 iterations)",
     body: {
       name: "Fail Key",
       description: "Desc",
-      iterations: [...threeIterations.slice(0, 2), { ...threeIterations[2], number: 4 }],
+      iterations: [...threeIterations, { ...threeIterations[2], number: 4, energy_allocated_percentage: 0 }],
     },
     status_code: 422,
     orgs: ORGS_ADMIN,
-    expected_error_code: KEY_ERRORS.VALIDATION.CREATE_ITERATION.NUMBER_WRONG_MAX_3.errorCode,
-    expected_data: KEY_ERRORS.VALIDATION.CREATE_ITERATION.NUMBER_WRONG_MAX_3.message,
-    mocks: {},
+    expected_error_code: KEY_ERRORS.VALIDATION.INVALID_KEY.errorCode,
+    expected_data: KEY_ERRORS.VALIDATION.INVALID_KEY.message,
+    expected_reasons: ["TOO_MANY_ITERATIONS", "INJECTION_NOT_FULL", "INJECTION_NOT_FULL"],
+    mocks: { keyRepo: {} },
   },
   {
-    description: "Fail (Validation Error - Invalid Sum)",
+    description: "Fail (Invalid key - no iteration)",
     body: {
       name: "Fail Key",
       description: "Desc",
-      iterations: [], // Sum 0 != 1
+      iterations: [],
     },
     status_code: 422,
     orgs: ORGS_ADMIN,
-    expected_error_code: KEY_ERRORS.VALIDATION.CREATE_KEY.ITERATION_SUM_1.errorCode,
-    expected_data: KEY_ERRORS.VALIDATION.CREATE_KEY.ITERATION_SUM_1.message, // Validator defaults to this
-    mocks: {}, // No service call
+    expected_error_code: KEY_ERRORS.VALIDATION.INVALID_KEY.errorCode,
+    expected_data: KEY_ERRORS.VALIDATION.INVALID_KEY.message,
+    expected_reasons: ["NO_ITERATION"],
+    mocks: { keyRepo: {} },
+  },
+  {
+    description: "Success (fixed key adding up to 90 %: valid, not standard)",
+    body: {
+      name: "New Key",
+      description: "Desc",
+      iterations: [{ number: 1, energy_allocated_percentage: 1, consumers: [{ name: "C1", energy_allocated_percentage: 0.9 }] }],
+    },
+    status_code: 200,
+    orgs: ORGS_ADMIN,
+    expected_error_code: SUCCESS,
+    expected_data: "success",
+    mocks: {
+      keyRepo: {
+        createKey: jest.fn(() => Promise.resolve(mockAllocKeyEntity)),
+        createChildren: jest.fn(() => Promise.resolve(true)),
+      },
+    },
+  },
+  {
+    description: "Fail (Invalid key - 110 %, and a prorata participant beside it: every reason)",
+    body: {
+      name: "Fail Key",
+      description: "Desc",
+      iterations: [
+        {
+          number: 1,
+          energy_allocated_percentage: 1,
+          consumers: [
+            { name: "C1", energy_allocated_percentage: 1.1 },
+            { name: "C2", energy_allocated_percentage: -1 },
+          ],
+        },
+      ],
+    },
+    status_code: 422,
+    orgs: ORGS_ADMIN,
+    expected_error_code: KEY_ERRORS.VALIDATION.INVALID_KEY.errorCode,
+    expected_data: KEY_ERRORS.VALIDATION.INVALID_KEY.message,
+    expected_reasons: ["FIXED_TOTAL_ABOVE_100", "MIXED_ITERATION"],
+    mocks: { keyRepo: {} },
+  },
+  {
+    description: "Fail (Invalid key - more than there is, for a regulator without rules)",
+    body: {
+      name: "Fail Key",
+      description: "Desc",
+      iterations: [{ number: 1, energy_allocated_percentage: 1, consumers: [{ name: "C1", energy_allocated_percentage: 1.1 }] }],
+    },
+    status_code: 422,
+    orgs: ORGS_ADMIN,
+    expected_error_code: KEY_ERRORS.VALIDATION.INVALID_KEY.errorCode,
+    expected_data: KEY_ERRORS.VALIDATION.INVALID_KEY.message,
+    expected_reasons: ["FIXED_TOTAL_ABOVE_100"],
+    mocks: { keyRepo: { getCommunityRegulator: jest.fn(() => Promise.resolve("BE-BRU-BRUGEL")) } },
+  },
+  {
+    description: "Fail (Validation Error - a share that is not a number)",
+    body: {
+      name: "Fail Key",
+      description: "Desc",
+      iterations: [{ number: 1, energy_allocated_percentage: 1, consumers: [{ name: "C1", energy_allocated_percentage: "abc" }] }],
+    },
+    status_code: 422,
+    orgs: ORGS_ADMIN,
+    expected_error_code: KEY_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER.errorCode,
+    expected_data: KEY_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER.message,
+    expected_field: "energy_allocated_percentage",
+    mocks: {},
   },
   {
     description: "Fail (Repo createKey Error)",
@@ -439,7 +514,22 @@ export const testCasesUpdateKey = [
     },
   },
   {
-    description: "Fail (Validation Error - Invalid Sum)",
+    description: "Fail (Invalid key - injection above 100 %)",
+    body: {
+      id: 1,
+      name: "Updated Key",
+      description: "Desc",
+      iterations: [{ number: 1, energy_allocated_percentage: 1.2, consumers: [{ name: "C1", energy_allocated_percentage: 1 }] }],
+    },
+    status_code: 422,
+    orgs: ORGS_ADMIN,
+    expected_error_code: KEY_ERRORS.VALIDATION.INVALID_KEY.errorCode,
+    expected_data: KEY_ERRORS.VALIDATION.INVALID_KEY.message,
+    expected_reasons: ["INJECTION_OUT_OF_RANGE"],
+    mocks: { keyRepo: { getKeyById: jest.fn(() => Promise.resolve(mockAllocKeyEntity)) } },
+  },
+  {
+    description: "Fail (Validation Error - iterations is not a list)",
     body: {
       id: 1,
       name: "Updated Key",
@@ -448,12 +538,13 @@ export const testCasesUpdateKey = [
         number: 1,
         energy_allocated_percentage: 0.7,
         consumers: [{ name: "C1", energy_allocated_percentage: 1 }],
-      }, // Sum 0
+      },
     },
     status_code: 422,
     orgs: ORGS_ADMIN,
-    expected_error_code: KEY_ERRORS.VALIDATION.UPDATE_KEY.ITERATION_SUM_1.errorCode,
-    expected_data: KEY_ERRORS.VALIDATION.UPDATE_KEY.ITERATION_SUM_1.message,
+    expected_error_code: KEY_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY.errorCode,
+    expected_data: KEY_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.ARRAY.message,
+    expected_field: "iterations",
     mocks: {},
   },
   {

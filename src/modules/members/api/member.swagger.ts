@@ -11,6 +11,7 @@ export const MemberParameters = {
       name: "Dupont",
       member_type: 1,
       status: 1,
+      incomplete: true,
       sort_name: "ASC",
       page: 1,
       limit: 15,
@@ -47,12 +48,14 @@ export const MemberResponses = {
               name: "Jean Dupont",
               member_type: 1,
               status: 1,
+              missing_fields: [],
             },
             {
               id: 43,
               name: "SPRL Immobilière",
               member_type: 2,
               status: 1,
+              missing_fields: ["iban", "manager"],
             },
           ],
           pagination: {
@@ -65,7 +68,7 @@ export const MemberResponses = {
     },
   },
   MemberGetSuccess: {
-    description: "Successful member details",
+    description: "Successful member details. A field nobody has filled in yet is null, and named in missing_fields.",
     content: {
       "application/json": {
         schema: {
@@ -85,6 +88,7 @@ export const MemberResponses = {
             email: "jean.dupont@example.com",
             phone_number: "+32470123456",
             social_rate: false,
+            missing_fields: ["billing_address"],
             home_address: {
               street: "Rue de la Gare",
               number: "10",
@@ -93,14 +97,7 @@ export const MemberResponses = {
               postcode: "1000",
               country: "BE",
             },
-            billing_address: {
-              street: "Rue de la Gare",
-              number: "10",
-              supplement: "A",
-              city: "Brussels",
-              postcode: "1000",
-              country: "BE",
-            },
+            billing_address: null,
           },
         },
       },

@@ -40,9 +40,10 @@ export class RegulatoryStatusQueryDTO {
   subject_ref?: string[];
 
   /**
-   * `YYYY-MM-DD`: of a subject's episodes, the one whose authorised period
-   * (from `valid_from`, never NULL there) covers this day wins over the
-   * newest. Bare date, no time zone.
+   * `YYYY-MM-DD`: of a subject's episodes, the one whose period (from
+   * `valid_from` to `valid_to`) covers this day, a refused or withdrawn one
+   * covering none; else a live one; else one that is over or refused; else a
+   * withdrawn one. The newest of its kind. Today, on the Belgian calendar, when omitted. Bare date, no time zone.
    */
   @Type(() => String)
   @Matches(/^\d{4}-\d{2}-\d{2}$/, withError(GLOBAL_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.DATE))
@@ -51,8 +52,8 @@ export class RegulatoryStatusQueryDTO {
 }
 
 /**
- * What the core holds as authorised for one subject of an operation: its
- * latest episode (`regulatory_link_status`), written by the administrative
+ * What the core holds as authorised for one subject of an operation, on the day
+ * asked for: one episode (`regulatory_link_status`), written by the administrative
  * annexe. `valid_to` is the last day in the operation. `regulatory_ref` is the
  * annexe procedure that drives the status, for the badge's link.
  */

@@ -140,9 +140,9 @@ describe("(Functional) meter_data GRD provenance", () => {
     expect(response.body.data.meter_data).toEqual(
       expect.objectContaining({ start_date: "2025-01-01", grd: "resa", grd_source: "auto", grd_data_version: "2026.10.0" }),
     );
-    // Rows older than the prefill have no provenance: null, not a guess.
+    // Rows older than the prefill have no provenance: null, not a guess. No operator reads as null too.
     expect(response.body.data.meter_data_history).toEqual([
-      expect.objectContaining({ start_date: "2024-01-01", grd: "", grd_source: null, grd_data_version: null }),
+      expect.objectContaining({ start_date: "2024-01-01", grd: null, grd_source: null, grd_data_version: null }),
     ]);
   });
 });

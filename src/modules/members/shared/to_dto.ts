@@ -2,6 +2,8 @@ import type { Manager, Member } from "../domain/member.models.js";
 import type { CompanyDTO, IndividualDTO, ManagerDTO, MembersPartialDTO } from "../api/member.dtos.js";
 import { toAddressDTO } from "../../../shared/address/to_dto.js";
 import { MemberType } from "./member.types.js";
+import { memberMissingFields } from "../../../shared/member/completeness.js";
+
 export function toManagerDTO(manager: Manager): ManagerDTO {
   return {
     name: manager.name,
@@ -22,6 +24,16 @@ export function toMemberPartialDTO(member: Member): MembersPartialDTO {
   };
 }
 
+/**
+ * The same partial DTO, plus which of the member's fields are still missing.
+ *
+ * Separate from `toMemberPartialDTO`, which the meter views use to name a holder without loading
+ * the relations the check reads: evaluated there, it would report every holder as incomplete.
+ */
+export function toMemberPartialWithCompletenessDTO(member: Member): MembersPartialDTO {
+  return { ...toMemberPartialDTO(member), missing_fields: memberMissingFields(member) };
+}
+
 export function toMemberDTO(member: Member): IndividualDTO | CompanyDTO {
   // 1. Map common fields
   const baseDto = {
@@ -32,6 +44,7 @@ export function toMemberDTO(member: Member): IndividualDTO | CompanyDTO {
     iban: member.IBAN,
     home_address: toAddressDTO(member.home_address),
     billing_address: toAddressDTO(member.billing_address),
+    missing_fields: memberMissingFields(member),
   };
 
   // 2. Switch based on Type
@@ -49,7 +62,7 @@ export function toMemberDTO(member: Member): IndividualDTO | CompanyDTO {
     return {
       ...baseDto,
       vat_number: member.company_details.vat_number,
-      manager: toManagerDTO(member.company_details.manager), // Required for company
+      manager: member.company_details.manager ? toManagerDTO(member.company_details.manager) : undefined,
     } as CompanyDTO;
   }
 

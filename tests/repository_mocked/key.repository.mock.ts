@@ -7,6 +7,7 @@ export function createMockKeyRepository(): jest.Mocked<IKeyRepository> {
     createKey: jest.fn(),
     deleteChildren: jest.fn(),
     deleteKey: jest.fn(),
+    getCommunityRegulator: jest.fn<IKeyRepository["getCommunityRegulator"]>().mockResolvedValue("BE-WAL-CWAPE"),
     getKeyById: jest.fn(),
     getPartialKeyList: jest.fn(),
     updateKey: jest.fn(),

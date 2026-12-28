@@ -229,6 +229,7 @@ export const CommunityResponses = {
               waiting_manager: 1,
               without_active_data: 0,
               not_in_sharing_operation: 1,
+              incomplete: 4,
             },
             sharing_operations: {
               total: 3,

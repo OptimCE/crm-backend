@@ -1,8 +1,35 @@
 {
   "add_consumption_data": {
-    "ean_cell_not_text": "La ligne des EAN du fichier est enregistrée sous forme de nombres : Excel a donc déjà arrondi les derniers chiffres des EAN. Rien n'a été importé : saisissez les EAN sous forme de texte et importez de nouveau le fichier",
+    "ean_cell_not_text": "Les EAN du fichier sont enregistrés sous forme de nombres : Excel a donc déjà arrondi leurs derniers chiffres. Rien n'a été importé : importez le fichier d'origine sans l'enregistrer dans Excel, ou saisissez les EAN sous forme de texte",
     "database_add": "Une erreur est survenue lors de l'ajout des données de consommation dans la base de données",
-    "no_meter_authorized": "Aucun compteurs valide n'a été trouvé"
+    "no_meter_authorized": "Aucun compteurs valide n'a été trouvé",
+    "unknown_file_format": "Format de fichier non reconnu. Importez le classeur RESA (.xlsx) ou l'un des deux fichiers ORES (consommation ou production, en .csv ou en .xlsx)",
+    "missing_columns": "Il manque des colonnes au fichier ORES : {{- value}}. Rien n'a été importé",
+    "decimal_unrecoverable": "Ligne {{value}}, colonne « {{- field}} » : Excel a retiré le séparateur décimal de ce nombre et sa valeur ne peut pas être retrouvée avec certitude. Rien n'a été importé : importez le fichier CSV d'origine reçu d'ORES",
+    "inconsistent_values": "Ligne {{value}}, colonne « {{- field}} » : les valeurs du fichier ne concordent pas entre elles. Rien n'a été importé",
+    "duplicate_row": "Ligne {{value}} : la même ligne (EAN, quart d'heure et itération) apparaît deux fois dans le fichier. Rien n'a été importé",
+    "invalid_number": "Ligne {{value}}, colonne « {{- field}} » : la valeur est vide ou n'est pas un nombre. Rien n'a été importé",
+    "invalid_timestamp": "Ligne {{value}}, colonne « {{- field}} » : l'horodatage est illisible ou ne tombe pas sur un quart d'heure. Rien n'a été importé"
+  },
+  "normalize_consumptions": {
+    "ean_cell_not_text": "Les EAN de {{- value}} sont enregistrés sous forme de nombres : Excel a donc déjà arrondi leurs derniers chiffres. Utilisez le fichier d'origine sans l'enregistrer dans Excel, ou saisissez les EAN sous forme de texte",
+    "unknown_file_format": "Le format de {{- value}} n'est pas reconnu. Le fichier peut être le classeur de RESA, l'un des fichiers d'ORES, ou un tableau avec une ligne par quart d'heure et une colonne par série (.csv ou .xlsx)",
+    "missing_columns": "Il manque des colonnes au fichier ORES : {{- value}}",
+    "decimal_unrecoverable": "Ligne {{- value}}, colonne « {{- field}} » : Excel a retiré le séparateur décimal de ce nombre et sa valeur ne peut pas être retrouvée avec certitude. Utilisez le fichier CSV d'origine reçu d'ORES",
+    "inconsistent_values": "Ligne {{- value}}, colonne « {{- field}} » : les valeurs du fichier ne concordent pas entre elles",
+    "duplicate_row": "Ligne {{- value}} : ce quart d'heure apparaît déjà dans le fichier",
+    "invalid_number": "Ligne {{- value}}, colonne « {{- field}} » : la valeur est vide ou n'est pas un nombre",
+    "ambiguous_number": "Ligne {{- value}}, colonne « {{- field}} » : ce nombre peut se lire de deux façons, car le fichier écrit d'autres décimales avec l'autre séparateur. Utilisez partout le même séparateur décimal",
+    "invalid_timestamp": "Ligne {{- value}}, colonne « {{- field}} » : la date est illisible ou ne tombe pas sur un quart d'heure",
+    "files_too_big": "Les fichiers sont trop volumineux : 50 Mo au maximum au total",
+    "file_count": "Envoyez entre un et trois fichiers de consommation",
+    "different_periods": "Les fichiers doivent couvrir exactement la même période ({{- value}})",
+    "duplicate_series": "La même série apparaît deux fois : {{- value}}. N'envoyez chaque fichier qu'une seule fois et donnez un nom différent à chaque colonne",
+    "no_usable_series": "Aucune série de consommation ou d'injection n'a été trouvée dans {{- value}}",
+    "wrong_step": "Le fichier doit avoir une ligne par quart d'heure. Minutes trouvées entre deux lignes : {{- value}}",
+    "too_many_missing": "Plus de 5 % des quarts d'heure manquent dans le fichier, à partir du {{- field}}. Nombre manquant : {{- value}}",
+    "too_many_cells": "Les fichiers contiennent plus de 5 millions de valeurs. Raccourcissez la période ou envoyez moins de colonnes",
+    "workbook_too_large": "{{- value}} est trop volumineux pour être lu comme classeur Excel (environ 2 millions de valeurs au maximum). Enregistrez-le en CSV"
   },
   "parse_excel_data": {
     "invalid_date_format": "Une date dans le fichier a un format invalide"
@@ -15,7 +42,8 @@
   "add_meter_to_sharing": {
     "sharing_operation_not_found": "L'opération de partage est introuvable",
     "meters_invalid": "Un ou plusieurs compteurs n'appartiennent pas à la communauté",
-    "database_add": "Une erreur est survenue lors de l'ajout du compteur à l'opération de partage dans la base de données"
+    "database_add": "Une erreur est survenue lors de l'ajout du compteur à l'opération de partage dans la base de données",
+    "authorised_not_yet": "Un compteur ne peut être déclaré déjà autorisé qu'à une date passée ou à celle d'aujourd'hui"
   },
   "create_sharing_operation": {
     "unknown_municipality": "Une ou plusieurs communes sont inconnues",
@@ -85,7 +113,7 @@
       "proximity_basis": "Le champ '{{field}}' doit être de type 'ProximityBasis'"
     },
     "add_consumption_data": {
-      "file_too_big": "Le fichier est trop volumineux (5Mb maximum)",
+      "file_too_big": "Le fichier est trop volumineux (50 Mo maximum)",
       "has_mime_type": "Le fichier doit être un CSV ou un Excel"
     },
     "patch_meter_to_sharing_operation": {

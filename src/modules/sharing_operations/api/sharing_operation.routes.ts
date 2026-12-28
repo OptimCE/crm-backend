@@ -1,4 +1,4 @@
-import express from "express";
+import express, { type NextFunction, type Request, type Response } from "express";
 import { lazyController } from "../../../container/lazy-controller.js";
 import { SharingOperationController } from "./sharing_operation.controller.js";
 import { idChecker } from "../../../shared/middlewares/user.check.middleware.js";
@@ -7,8 +7,46 @@ import { roleChecker } from "../../../shared/middlewares/role.middleware.js";
 import { Role } from "../../../shared/dtos/role.js";
 import multer from "multer";
 import { preserveContext } from "../../../shared/middlewares/context.js";
+import { AppError } from "../../../shared/middlewares/error.middleware.js";
+import { SHARING_OPERATION_ERRORS } from "../shared/sharing_operation.errors.js";
+import { MAX_NORMALISED_FILES } from "../shared/consumption-files/normalize.js";
+import { CONSUMPTION_FILE_MAX_BYTES, CONSUMPTION_FILE_MIME_TYPES } from "./sharing_operation.dtos.js";
 
 const upload = multer({ storage: multer.memoryStorage() });
+
+const uploadConsumptionFiles = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: MAX_NORMALISED_FILES, fileSize: CONSUMPTION_FILE_MAX_BYTES },
+  fileFilter: (_req, file, done) => {
+    if (CONSUMPTION_FILE_MIME_TYPES.includes(file.mimetype)) done(null, true);
+    else done(new AppError(SHARING_OPERATION_ERRORS.VALIDATION.ADD_CONSUMPTION_DATA.HAS_MIME_TYPE, 422));
+  },
+}).array("files");
+
+/**
+ * Receives the consumption files to normalise: one to three, 50 MB in total,
+ * which is also what nginx lets through for the whole request. The announced
+ * length refuses a larger request without keeping any of it in memory; a request
+ * without one (chunked) is counted as it arrives, then in total.
+ */
+function receiveConsumptionFiles(req: Request, res: Response, next: NextFunction): void {
+  const tooBig = new AppError(SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.FILES_TOO_BIG, 422);
+  if (Number(req.headers["content-length"] ?? 0) > CONSUMPTION_FILE_MAX_BYTES) {
+    // Read to its end and dropped: an answer sent before that resets the
+    // connection, and the client never learns why.
+    req.once("end", () => next(tooBig));
+    req.resume();
+    return;
+  }
+  uploadConsumptionFiles(req, res, (err: unknown) => {
+    const files = (req.files ?? []) as Express.Multer.File[];
+    const isMulterError = err instanceof multer.MulterError;
+    if (isMulterError && err.code === "LIMIT_FILE_SIZE") next(tooBig);
+    else if (isMulterError || (!err && files.length === 0)) next(new AppError(SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.FILE_COUNT, 400));
+    else if (files.reduce((total, file) => total + file.size, 0) > CONSUMPTION_FILE_MAX_BYTES) next(tooBig);
+    else next(err);
+  });
+}
 
 export const sharing_operation_routes = express.Router();
 const sharing_operation_controller = lazyController<SharingOperationController>(SharingOperationController);
@@ -261,7 +299,7 @@ sharing_operation_routes.post(
                             file: {
                                 type: 'string',
                                 format: 'binary',
-                                description: 'Consumption file (CSV, Excel). Max size 5MB.'
+                                description: 'Consumption file, recognised by its content: the RESA workbook (.xlsx), or either ORES file (consumption or production, .csv or .xlsx). Max size 50MB.'
                             },
                             id_sharing_operation: {
                                 type: 'integer',
@@ -288,6 +326,48 @@ sharing_operation_routes.post(
   roleChecker(Role.GESTIONNAIRE),
   preserveContext(upload.single("file")),
   sharing_operation_controller.addConsumptionDataToSharing.bind(sharing_operation_controller),
+);
+// Post (/consumptions/normalize): Turn consumption files into the canonical CSV, without writing anything
+sharing_operation_routes.post(
+  "/consumptions/normalize",
+  /* #swagger.summary = 'Turn one to three consumption files into the canonical CSV'
+       #swagger.description = 'Reads the files of RESA and ORES, and generic tables, and answers one CSV that the key simulation and key generation services accept with a column mapping. Every EAN of the files is kept; nothing is written. The files must cover the same period, in quarter-hours, with at most 5% of them missing, and hold at most 5 million values.'
+       #swagger.tags = ['SharingOperations']
+       #swagger.requestBody = {
+           required: true,
+           content: {
+               "multipart/form-data": {
+                   schema: {
+                        type: 'object',
+                        properties: {
+                            files: {
+                                type: 'array',
+                                minItems: 1,
+                                maxItems: 3,
+                                items: { type: 'string', format: 'binary' },
+                                description: 'One to three consumption files, recognised by their content: the RESA workbook (.xlsx), the ORES files (consumption and production, .csv or .xlsx), or a table with one column per series and, optionally, a first column of dates (.csv or .xlsx). Max size 50MB in total; a workbook holds at most about 2 million values.'
+                            }
+                        },
+                        required: ['files']
+                   }
+               }
+           }
+       }
+       #swagger.responses[200] = { $ref: '#/components/responses/SharingOperationNormalizeConsumptionsSuccess' }
+       #swagger.responses[400] = { $ref: '#/components/responses/BadRequest' }
+       #swagger.responses[401] = { $ref: '#/components/responses/Unauthorized' }
+       #swagger.responses[403] = { $ref: '#/components/responses/Forbidden' }
+       #swagger.security = [{
+            "UserIdChecker": [],
+            "CommunityIdChecker": [],
+            "MinRoleChecker": []
+       }]
+    */
+  idChecker(),
+  communityIdChecker(),
+  roleChecker(Role.GESTIONNAIRE),
+  preserveContext(receiveConsumptionFiles),
+  sharing_operation_controller.normalizeConsumptions.bind(sharing_operation_controller),
 );
 // Patch (/key): Change the status of a key in the sharing operation
 sharing_operation_routes.patch(

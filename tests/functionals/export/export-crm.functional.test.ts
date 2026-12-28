@@ -256,6 +256,25 @@ describe("(Functional) export, crm part", () => {
       validateFiles(result);
     });
 
+    it("lists each stay of one procedure as an episode of its own, and no key of the audit log", async () => {
+      await sql(`INSERT INTO regulatory_link_status
+          (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, episode_no, regulatory_status, valid_from, valid_to)
+        VALUES (1, 1, 1, '123456789012345678', 10, 1, 7, '2026-01-01', '2026-05-31'), (1, 1, 1, '123456789012345678', 10, 2, 5, '2026-09-01', NULL)`);
+      await sql(`INSERT INTO audit_log (id_community, action, source, entity_type, idempotency_key)
+        VALUES (1, 'administrative_document.dossier.updated', 'administrative-document', 'dossier', 'administrative-document:42')`);
+
+      const result = await run({ type: "community", id: COMMUNITY_1 }, ADMIN_USER);
+
+      // Told apart by their id and days: the contract does not carry `episode_no`.
+      expect(items(result, "regulatory-status")).toEqual([
+        expect.objectContaining({ dossier_id: "10", regulatory_status: 7, valid_from: "2026-01-01", valid_to: "2026-05-31" }),
+        expect.objectContaining({ dossier_id: "10", regulatory_status: 5, valid_from: "2026-09-01", valid_to: null }),
+      ]);
+      expect(JSON.stringify(items(result, "activity-log"))).toContain("administrative_document.dossier.updated");
+      expect(JSON.stringify(items(result, "activity-log"))).not.toContain("administrative-document:42");
+      validateFiles(result); // strict: a column too many is an error
+    });
+
     it("fails `forbidden` once the requester is no longer an ADMIN of the community", async () => {
       await sql(`UPDATE community_user SET role = 'MEMBER' WHERE id_community = 1 AND id_user = 2`);
 

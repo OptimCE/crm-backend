@@ -23,3 +23,7 @@
 # The one binary asset in the tree. `text=auto` would detect it, but saying so
 # costs nothing and removes the guess.
 *.png binary
+
+# ORES's files as they arrive, CRLF and windows-1252 included: the bytes are the test.
+tests/fixtures/ores/*.csv -text
+tests/fixtures/ores/*.xlsx binary

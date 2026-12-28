@@ -4,6 +4,7 @@ import { useFunctionalCacheTestDb } from "../../utils/test.functional.cached.wra
 import { expectWithLog } from "../../utils/helper.js";
 import type { ICacheService } from "../../../src/shared/cache/i-cache.service.js";
 import { ORGS_GESTIONNAIRE } from "../../utils/shared.consts.js";
+import { addDaysISO, appTodayISO } from "../../../src/shared/utils/date.utils.js";
 import { existingEAN, existingEAN2, newEAN, AUTH_COMMUNITY_1, testCasesAddMeter, testCasesPatchMeterData } from "./meter.const.js";
 import { TarifGroup, ReadingFrequency } from "../../../src/modules/meters/shared/meter.types.js";
 
@@ -465,6 +466,50 @@ describe("(Cache Integration) Meter Module", () => {
   });
 
   // ────────────────────────────────────────────────────────────────────────────
+  // Scenario 7b — a future record edited, then deleted: the meter's views and the
+  // meters tab of the operation it is in
+  // ────────────────────────────────────────────────────────────────────────────
+  describe("Cache Invalidation — a record still to come", () => {
+    it("should refresh the meter and the operation's meters when it is edited or deleted", async () => {
+      const { default: app } = await import("../../../src/app.js");
+      const { AppDataSource } = await import("../../../src/shared/database/database.connector.js");
+      const start = addDaysISO(appTodayISO(), 30);
+      await AppDataSource.query("UPDATE meter_data SET end_date = $2 WHERE ean = $1", [existingEAN, addDaysISO(start, -1)]);
+      const [{ id }]: { id: number }[] = await AppDataSource.query(
+        `INSERT INTO meter_data (ean, status, rate, client_type, start_date, id_sharing_operation, id_community, id_member)
+         VALUES ($1, 1, 1, 1, $2, 1, 1, 1) RETURNING id`,
+        [existingEAN, start],
+      );
+      const agent = request(app);
+      const call = (method: "get" | "patch", path: string, body?: object): request.Test =>
+        agent[method](path)
+          .set("x-user-id", AUTH_USER_ADMIN)
+          .set("x-community-id", AUTH_COMMUNITY_1)
+          .set("x-user-orgs", ORGS_GESTIONNAIRE)
+          .send(body);
+      /** What the operation's Future tab (a snapshot, here in 50 days) and the meter's page show of the record. */
+      const future_at = addDaysISO(appTodayISO(), 50);
+      const shown = async (): Promise<[string | undefined, string | undefined]> => {
+        const tab = await call("get", `/sharing_operations/1/meters?page=1&limit=10&type=3&future_at=${future_at}`);
+        await expectWithLog(tab, () => expect(tab.status).toBe(200));
+        const meter = await call("get", `/meters/${existingEAN}`);
+        const row = (tab.body.data as { EAN: string; id_meter_data: number; start_date: string }[]).find((r) => r.id_meter_data === id);
+        return [row?.start_date, (meter.body.data.futur_meter_data as { start_date: string }[])[0]?.start_date];
+      };
+      expect(await shown()).toEqual([start, start]);
+
+      const moved = addDaysISO(appTodayISO(), 45);
+      const edited = await call("patch", "/meters/data/future", { id_meter_data: id, start_date: moved });
+      await expectWithLog(edited, () => expect(edited.status).toBe(200));
+      expect(await shown()).toEqual([moved, moved]);
+
+      const deleted = await call("patch", "/meters/data/delete", { id_meter_data: id, active_previous_meter_data: true });
+      await expectWithLog(deleted, () => expect(deleted.status).toBe(200));
+      expect(await shown()).toEqual([undefined, undefined]);
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────────────
   // Scenario 8 — Cache invalidation on deleteMeter (DELETE /:id)
   //
   // deleteMeter invalidates all 3:
@@ -644,6 +689,34 @@ describe("(Cache Integration) Meter Module", () => {
       expect(spy).toHaveBeenCalledTimes(2); // Called again after expiry
 
       spy.mockRestore();
+    });
+  });
+
+  // ────────────────────────────────────────────────────────────────────────────
+  // Completing a meter (PATCH /data/complete) changes its row in the list, its map
+  // filter, its page, and the dashboard's count of incomplete meters.
+  // ────────────────────────────────────────────────────────────────────────────
+  describe("Cache Invalidation — completeMeterData (list + map + detail + dashboard)", () => {
+    it("drops the meter's views and the community dashboard", async () => {
+      const cache = await getCacheService();
+      const { default: app } = await import("../../../src/app.js");
+      for (const path of ["/meters/", "/meters/map", `/meters/${existingEAN}`, "/communities/dashboard"]) {
+        await request(app).get(path).set("x-user-id", AUTH_USER_ADMIN).set("x-community-id", AUTH_COMMUNITY_1).set("x-user-orgs", ORGS_GESTIONNAIRE);
+      }
+      const watched = (keys: string[]): string[] => keys.filter((k) => k.startsWith("meters:") || k.startsWith("communities:dashboard"));
+      expect(watched(cache.keys() as string[])).toHaveLength(4);
+
+      // The seeded meter has no grid operator.
+      const response = await request(app)
+        .patch("/meters/data/complete")
+        .send({ EAN: existingEAN, grd: "ores" })
+        .set("x-user-id", AUTH_USER_ADMIN)
+        .set("x-community-id", AUTH_COMMUNITY_1)
+        .set("x-user-orgs", ORGS_GESTIONNAIRE);
+      expect(response.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(watched(cache.keys() as string[])).toHaveLength(0);
     });
   });
 });
