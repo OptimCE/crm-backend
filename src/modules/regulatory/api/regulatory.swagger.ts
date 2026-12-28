@@ -18,14 +18,14 @@ export const RegulatoryParameters = {
       },
     },
     description:
-      "The subjects of one operation, or of every operation of the community, optionally narrowed to some subjects. With `date`, a subject's episode covering that day wins over its newest.",
+      "The subjects of one operation, or of every operation of the community, optionally narrowed to some subjects. Of a subject's episodes: the one covering `date` (today when omitted), else a live one, else one that is over or refused, else a withdrawn one; the newest of its kind.",
   },
 };
 
 export const RegulatoryResponses = {
   RegulatoryStatusSuccess: {
     description:
-      "One row per (operation, subject) the administrative annexe tracks: its latest episode. Empty when the module is not active for the community.",
+      "One row per (operation, subject) the administrative annexe tracks: the episode that says where it stands on that day. Empty when the module is not active for the community.",
     content: {
       "application/json": {
         schema: {

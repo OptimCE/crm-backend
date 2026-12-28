@@ -7,7 +7,6 @@ import { CommunityDTO } from "../../communities/api/community.dtos.js";
 import { MeterPartialQuery, MetersDTO, PartialMeterDTO } from "../../meters/api/meter.dtos.js";
 import { DocumentExposedDTO, DocumentQueryDTO } from "../../documents/api/document.dtos.js";
 import type { SharingOperationType } from "../../sharing_operations/shared/sharing_operation.types.js";
-import type { MemberMissingField } from "../../../shared/member/completeness.js";
 
 export class MeMemberPartialQuery extends MemberPartialQuery {
   @Type(() => String)
@@ -25,31 +24,12 @@ export class MeMetersPartialQuery extends MeterPartialQuery {
 
 export class MeDocumentPartialQuery extends DocumentQueryDTO {}
 
+/**
+ * `missing_fields` comes with it: a member sees which fields of their own record are missing.
+ */
 export class MeMembersPartialDTO extends MembersPartialDTO {
   @Expose()
   community!: CommunityDTO;
-
-  /**
-   * Which fields of this member record are still blank, e.g. `["iban"]`.
-   *
-   * The per-record twin of the manager dashboard's `members_incomplete` count.
-   * A member cannot be told "1 record incomplete" and be expected to act on it
-   * — they need to know *which* field, which is why this is a list of names and
-   * not a boolean. Empty means the record is complete.
-   *
-   * `sub_type_row` is the one value that does not name a form field: it means
-   * the `individual` / `company` row is missing entirely, which is also what
-   * makes `GET /me/members/:id` fail. Clients must handle it as "contact your
-   * community manager" rather than offering an edit link that cannot load.
-   *
-   * **Optional, and `undefined` does not mean "complete".** It means "not
-   * evaluated": completeness is only answerable when the sub-type row and both
-   * addresses are loaded, which `GET /me/members` does and the queries that
-   * embed a member as a meter's `holder` do not. A client must render nothing
-   * rather than a clean bill of health.
-   */
-  @Expose()
-  missing_fields?: MemberMissingField[];
 }
 
 export class MeIndividualDTO extends IndividualDTO {

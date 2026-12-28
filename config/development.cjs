@@ -7,6 +7,14 @@ module.exports = {
     // REGULATORS_CONFIG_PATH overrides; otherwise resolve the monorepo-root file.
     config_path: process.env.REGULATORS_CONFIG_PATH || path.resolve(__dirname, "..", "..", "reference", "regulators.json"),
   },
+  key_rules: {
+    // The rules of each regulator's allocation keys, beside the regulator list.
+    config_path:
+      process.env.KEY_RULES_CONFIG_PATH ||
+      (process.env.REGULATORS_CONFIG_PATH
+        ? path.join(path.dirname(process.env.REGULATORS_CONFIG_PATH), "key-rules.json")
+        : path.resolve(__dirname, "..", "..", "reference", "key-rules.json")),
+  },
   allowed_origin: process.env.ALLOWED_ORIGIN || "http://localhost:8080",
   server: {
     host: process.env.SERVER_HOST || "0.0.0.0",

@@ -19,6 +19,7 @@ export const METER_ERRORS = {
     STATUS_FOLLOWS_PROCEDURE: new LocalError(60015, "meter:patch_meter_data.status_follows_procedure"),
   },
   ADD_METER_DATA: {
+    // Carries the blocking record's start_date, which its message shows: throw it with `withDate`.
     CONFLICT_CONFIG_ALREADY_EXISTING: new LocalError(60006, "meter:add_meter_data.conflict_config_already_existing"),
     // 60010/60011 are skipped: DELETE_METER_DATA below was meant to use them (see the note further down).
     METER_NOT_FOUND: new LocalError(60012, "meter:add_meter_data.meter_not_found"),
@@ -35,6 +36,26 @@ export const METER_ERRORS = {
     NOT_FOUND: new LocalError(60009, "meter:delete_meter_data.not_found"),
     DELETE_DATABASE: new LocalError(600010, "meter:delete_meter_data.delete_database"),
     UPDATE_DATABASE: new LocalError(600011, "meter:delete_meter_data.update_database"),
+  },
+  // Editing or deleting a record that has not started yet, and correcting the start date of one that
+  // has. The ones marked (date) show a date in their message: throw them with `withDate`.
+  FUTURE_METER_DATA: {
+    NOT_FUTURE: new LocalError(60016, "meter:future_meter_data.not_future"),
+    // 60017 is retired (a start date had to be after today): do not reuse it.
+    START_NOT_AFTER_PREVIOUS: new LocalError(60018, "meter:future_meter_data.start_not_after_previous"), // (date)
+    START_NOT_BEFORE_NEXT: new LocalError(60019, "meter:future_meter_data.start_not_before_next"), // (date)
+    END_BEFORE_START: new LocalError(60020, "meter:future_meter_data.end_before_start"), // (date)
+    END_OVERLAPS_NEXT: new LocalError(60021, "meter:future_meter_data.end_overlaps_next"), // (date)
+    ONLY_RECORD: new LocalError(60022, "meter:future_meter_data.only_record"),
+    STARTED_NOT_IN_FUTURE: new LocalError(60027, "meter:future_meter_data.started_not_in_future"),
+  },
+  // Filling the empty fields of a meter and of its reference record (PATCH /meters/data/complete).
+  COMPLETE_METER_DATA: {
+    // Its message names the field: throw it with `withField`.
+    ALREADY_FILLED: new LocalError(60023, "meter:complete_meter_data.already_filled"),
+    DATED_FIELD: new LocalError(60024, "meter:complete_meter_data.dated_field"),
+    NOTHING_TO_COMPLETE: new LocalError(60025, "meter:complete_meter_data.nothing_to_complete"),
+    NO_REFERENCE_RECORD: new LocalError(60026, "meter:complete_meter_data.no_reference_record"),
   },
   VALIDATION: {
     WRONG_TYPE: {
@@ -56,5 +77,22 @@ export const METER_ERRORS = {
       // DELETE_METER_DATA uses 600010/600011 where 60010/60011 were meant.
       EAN_FORMAT: new LocalError(65008, "meter:validation.create_meter.ean_format"),
     },
+    // A power, an amperage or a capacity: never negative; above 0 when it completes an empty one.
+    POWER_POSITIVE: new LocalError(65009, "meter:validation.power_positive"),
+    POWER_NOT_NEGATIVE: new LocalError(65010, "meter:validation.power_not_negative"),
   },
 };
+
+/**
+ * The same error carrying a calendar date (`YYYY-MM-DD`), which its message shows with
+ * `{{value, datetime(…)}}`. Passed as a UTC midnight and formatted in UTC, so the day never shifts;
+ * a `Date` because i18next's formatter reads today's date out of a missing value and rejects text.
+ */
+export function withDate(error: LocalError, date: string): LocalError {
+  return new LocalError(error.errorCode, error.message, error.field, new Date(`${date}T00:00:00Z`));
+}
+
+/** The same error naming a field, which its message shows with `{{field}}`. */
+export function withField(error: LocalError, field: string): LocalError {
+  return new LocalError(error.errorCode, error.message, field, error.value);
+}

@@ -1,8 +1,35 @@
 {
   "add_consumption_data": {
-    "ean_cell_not_text": "Die EAN-Zeile der Datei ist als Zahlen gespeichert, daher hat Excel die letzten Ziffern der EANs bereits gerundet. Es wurde nichts importiert: Geben Sie die EANs als Text ein und laden Sie die Datei erneut hoch",
+    "ean_cell_not_text": "Die EANs der Datei sind als Zahlen gespeichert, daher hat Excel ihre letzten Ziffern bereits gerundet. Es wurde nichts importiert: Laden Sie die Originaldatei hoch, ohne sie in Excel zu speichern, oder geben Sie die EANs als Text ein",
     "database_add": "Beim Hinzufügen der Verbrauchsdaten zur Datenbank ist ein Fehler aufgetreten",
-    "no_meter_authorized": "Kein gültiger Zähler gefunden"
+    "no_meter_authorized": "Kein gültiger Zähler gefunden",
+    "unknown_file_format": "Unbekanntes Dateiformat. Laden Sie die RESA-Arbeitsmappe (.xlsx) oder eine der beiden ORES-Dateien (Verbrauch oder Produktion, als .csv oder .xlsx) hoch",
+    "missing_columns": "In der ORES-Datei fehlen Spalten: {{- value}}. Es wurde nichts importiert",
+    "decimal_unrecoverable": "Zeile {{value}}, Spalte „{{- field}}“: Excel hat das Dezimaltrennzeichen dieser Zahl entfernt, und ihr Wert lässt sich nicht sicher wiederherstellen. Es wurde nichts importiert: Laden Sie die von ORES erhaltene CSV-Originaldatei hoch",
+    "inconsistent_values": "Zeile {{value}}, Spalte „{{- field}}“: Die Werte der Datei passen nicht zusammen. Es wurde nichts importiert",
+    "duplicate_row": "Zeile {{value}}: Dieselbe Zeile (EAN, Viertelstunde und Iteration) kommt zweimal in der Datei vor. Es wurde nichts importiert",
+    "invalid_number": "Zeile {{value}}, Spalte „{{- field}}“: Der Wert ist leer oder keine Zahl. Es wurde nichts importiert",
+    "invalid_timestamp": "Zeile {{value}}, Spalte „{{- field}}“: Der Zeitstempel ist unlesbar oder fällt nicht auf eine Viertelstunde. Es wurde nichts importiert"
+  },
+  "normalize_consumptions": {
+    "ean_cell_not_text": "Die EANs von {{- value}} sind als Zahlen gespeichert: Excel hat ihre letzten Ziffern also bereits gerundet. Verwenden Sie die Originaldatei, ohne sie in Excel zu speichern, oder geben Sie die EANs als Text ein",
+    "unknown_file_format": "Das Format von {{- value}} wird nicht erkannt. Die Datei kann die Arbeitsmappe von RESA sein, eine der Dateien von ORES oder eine Tabelle mit einer Zeile pro Viertelstunde und einer Spalte pro Reihe (.csv oder .xlsx)",
+    "missing_columns": "In der ORES-Datei fehlen Spalten: {{- value}}",
+    "decimal_unrecoverable": "Zeile {{- value}}, Spalte „{{- field}}“: Excel hat das Dezimaltrennzeichen dieser Zahl entfernt, und ihr Wert lässt sich nicht mit Sicherheit wiederherstellen. Verwenden Sie die ursprüngliche CSV-Datei von ORES",
+    "inconsistent_values": "Zeile {{- value}}, Spalte „{{- field}}“: Die Werte der Datei passen nicht zusammen",
+    "duplicate_row": "Zeile {{- value}}: Diese Viertelstunde kommt in der Datei bereits vor",
+    "invalid_number": "Zeile {{- value}}, Spalte „{{- field}}“: Der Wert ist leer oder keine Zahl",
+    "ambiguous_number": "Zeile {{- value}}, Spalte „{{- field}}“: Diese Zahl lässt sich auf zwei Arten lesen, weil die Datei andere Dezimalzahlen mit dem anderen Trennzeichen schreibt. Verwenden Sie überall dasselbe Dezimaltrennzeichen",
+    "invalid_timestamp": "Zeile {{- value}}, Spalte „{{- field}}“: Das Datum ist nicht lesbar oder fällt nicht auf eine Viertelstunde",
+    "files_too_big": "Die Dateien sind zu groß: insgesamt höchstens 50 MB",
+    "file_count": "Senden Sie eine bis drei Verbrauchsdateien",
+    "different_periods": "Die Dateien müssen genau denselben Zeitraum abdecken ({{- value}})",
+    "duplicate_series": "Dieselbe Reihe kommt zweimal vor: {{- value}}. Senden Sie jede Datei nur einmal und geben Sie jeder Spalte einen eigenen Namen",
+    "no_usable_series": "In {{- value}} wurde keine Verbrauchs- oder Einspeisereihe gefunden",
+    "wrong_step": "Die Datei muss eine Zeile pro Viertelstunde enthalten. Gefundene Minuten zwischen zwei Zeilen: {{- value}}",
+    "too_many_missing": "In der Datei fehlen mehr als 5 % der Viertelstunden, ab {{- field}}. Anzahl der fehlenden: {{- value}}",
+    "too_many_cells": "Die Dateien enthalten mehr als 5 Millionen Werte. Verkürzen Sie den Zeitraum oder senden Sie weniger Spalten",
+    "workbook_too_large": "{{- value}} ist zu groß, um als Excel-Arbeitsmappe gelesen zu werden (höchstens etwa 2 Millionen Werte). Speichern Sie die Datei als CSV"
   },
   "parse_excel_data": {
     "invalid_date_format": "Ein Datum in der Datei hat ein ungültiges Format"
@@ -15,7 +42,8 @@
   "add_meter_to_sharing": {
     "sharing_operation_not_found": "Die Teilungsoperation konnte nicht gefunden werden",
     "meters_invalid": "Ein oder mehrere Zähler gehören nicht zur Gemeinschaft",
-    "database_add": "Beim Hinzufügen des Zählers zur Teilungsoperation in der Datenbank ist ein Fehler aufgetreten"
+    "database_add": "Beim Hinzufügen des Zählers zur Teilungsoperation in der Datenbank ist ein Fehler aufgetreten",
+    "authorised_not_yet": "Ein Zähler kann nur zu einem vergangenen Datum oder zum heutigen Tag als bereits genehmigt angegeben werden"
   },
   "create_sharing_operation": {
     "unknown_municipality": "Eine oder mehrere Gemeinden sind unbekannt",
@@ -51,6 +79,11 @@
     "meter_not_part_of_sharing": "Der Zähler ist derzeit nicht Teil der Teilungsoperation",
     "database_add": "Beim Aktualisieren der Zählerinformationen in der Datenbank ist ein Fehler aufgetreten"
   },
+  "territory": {
+    "building_single_municipality": "Eine Teilung innerhalb eines Gebäudes umfasst nur eine Gemeinde",
+    "proximity_basis_required": "Eine CER umfasst nur eine Gemeinde, es sei denn, die Regelung sieht einen Grund vor: Geben Sie an, ob die Teilnehmer hinter demselben Hochspannungsumspannwerk liegen, ob sich eine Anlage über mehrere Gemeinden erstreckt oder ob eine Windkraftanlage weniger als 9 km von einer Nachbargemeinde entfernt ist",
+    "districts_unknown_municipality": "Es wurden Viertel für eine Gemeinde angegeben, die die Operation nicht umfasst"
+  },
   "get_sharing_operation_consumption": {
     "no_consumption_found": "Kein Verbrauch zwischen diesen beiden Daten gefunden"
   },
@@ -76,14 +109,19 @@
     "wrong_type": {
       "sharing_operation_type": "Das Feld '{{field}}' muss vom Typ 'SharingOperationType' sein",
       "sharing_key_status": "Das Feld '{{field}}' muss vom Typ 'SharingKeyStatus' sein",
-      "meter_data_status": "Das Feld '{{field}}' muss vom Typ 'MeterDataStatus' sein"
+      "meter_data_status": "Das Feld '{{field}}' muss vom Typ 'MeterDataStatus' sein",
+      "proximity_basis": "Das Feld '{{field}}' muss vom Typ 'ProximityBasis' sein"
     },
     "add_consumption_data": {
-      "file_too_big": "Die Datei ist zu groß (maximal 5 MB)",
+      "file_too_big": "Die Datei ist zu groß (maximal 50 MB)",
       "has_mime_type": "Die Datei muss eine CSV- oder Excel-Datei sein"
     },
     "patch_meter_to_sharing_operation": {
       "status_out_of_range": "Der Wert des Feldes '{{field}}' muss 1, 3 oder 4 sein"
+    },
+    "territory": {
+      "district_too_long": "Ein Viertelname darf nicht länger als 100 Zeichen sein",
+      "too_many_districts": "Eine Gemeinde kann nicht mehr als 20 Viertel haben"
     }
   }
 }

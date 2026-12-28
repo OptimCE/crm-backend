@@ -20,6 +20,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import logger from "./shared/monitor/logger.js";
 import { getRegulators } from "./modules/communities/shared/regulator.js";
+import { assertKeyRules } from "./modules/keys/conformity/registry.js";
 import { getAnnexCatalog } from "./modules/annexes_services/shared/annexes-catalog.js";
 import { I18N_NAMESPACES } from "./shared/utils/i18n-namespaces.js";
 import type { ExportNats } from "./shared/export/export-nats.js";
@@ -40,6 +41,8 @@ const startServer = async (): Promise<void> => {
   try {
     // Fail fast if the shared regulator registry is missing/misconfigured.
     getRegulators();
+    // Same for the rules its regulators set for allocation keys.
+    assertKeyRules();
     // Same for the annex catalog and its per-deployment overrides
     // (ANNEX_CATALOG_ENABLE / ANNEX_CATALOG_DISABLE): an unknown feature name
     // refuses the boot instead of silently leaving an annex on. Also logs, once,
@@ -76,6 +79,9 @@ const startServer = async (): Promise<void> => {
     app.use("/realtime", realtime_stream_routes);
 
     app.use(middleware.handle(i18next));
+    // A key lists every participant at every iteration, and a page of keys is evaluated in
+    // one call: past the 100 kB default. nginx stops at 2 MB.
+    app.use("/keys", bodyParser.json({ limit: "2mb" }));
     app.use(bodyParser.json());
     app.use(contextMiddleware());
     app.use(xss_middleware);

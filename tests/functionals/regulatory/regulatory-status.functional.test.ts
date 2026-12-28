@@ -1,4 +1,4 @@
-import { describe, expect, it } from "@jest/globals";
+import { describe, expect, it, jest } from "@jest/globals";
 import request from "supertest";
 import type { Response } from "supertest";
 import type { DataSource } from "typeorm";
@@ -6,6 +6,7 @@ import { useFunctionalTestDb } from "../../utils/test.functional.wrapper.js";
 import { expectWithLog } from "../../utils/helper.js";
 import { AUTH_COMMUNITY_1, ORGS_GESTIONNAIRE, ORGS_MEMBER } from "../../utils/shared.consts.js";
 import { RegulatoryStatus, RegulatorySubjectType } from "../../../src/modules/regulatory/domain/regulatory-link-status.models.js";
+import { addDaysISO, appTodayISO } from "../../../src/shared/utils/date.utils.js";
 
 // Seeded (tests/sql/init.sql): community 1 (AUTH_COMMUNITY_1) owns operations 1 and 2.
 const EAN = "123456789012345678";
@@ -35,15 +36,16 @@ async function episode(e: {
   ref?: string;
   op?: number;
   type?: RegulatorySubjectType;
+  no?: number;
 }): Promise<void> {
   await (
     await db()
   ).query(
     `INSERT INTO regulatory_link_status
        (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin,
-        regulatory_status, valid_from, valid_to, regulatory_ref)
-     VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8)`,
-    [e.op ?? 1, e.type ?? RegulatorySubjectType.METER, e.ref ?? EAN, e.dossier, e.status, e.from ?? null, e.to ?? null, String(e.dossier)],
+        regulatory_status, valid_from, valid_to, regulatory_ref, episode_no)
+     VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+    [e.op ?? 1, e.type ?? RegulatorySubjectType.METER, e.ref ?? EAN, e.dossier, e.status, e.from ?? null, e.to ?? null, String(e.dossier), e.no ?? 1],
   );
 }
 
@@ -63,6 +65,8 @@ interface Row {
   valid_to: string | null;
   regulatory_ref: string | null;
 }
+
+const inDays = (days: number): string => addDaysISO(appTodayISO(), days);
 
 /**
  * The badges' read (phase 3 of the espace administratif): what the core holds
@@ -115,6 +119,199 @@ describe("(Functional) GET /regulatory/status", () => {
 
     const rows = response.body.data as Row[];
     expect(rows.map((r) => r.regulatory_status)).toEqual([RegulatoryStatus.ENDED]);
+  });
+
+  describe("a pending episode the annexe wrote with the days it asks for", () => {
+    // The annexe dates a pending row only when the meter has another tracked episode: from the
+    // entry's own day to the day before the meter's next move. Here an ended episode, then a
+    // pending one dated, and nothing else.
+    async function twoEpisodes(): Promise<void> {
+      await subscribe(true);
+      await episode({ dossier: 10, status: RegulatoryStatus.ENDED, from: inDays(-300), to: inDays(-200) });
+      await episode({ dossier: 11, status: RegulatoryStatus.PENDING_GRD, from: inDays(100), to: inDays(200) });
+    }
+    const statusOn = async (date?: string): Promise<Row[]> =>
+      (await status(`id_sharing_operation=1&subject_ref=${EAN}${date ? `&date=${date}` : ""}`)).body.data as Row[];
+
+    it("is chosen on a day inside them", async () => {
+      await twoEpisodes();
+      const rows = await statusOn(inDays(150));
+      expect(rows.map((r) => [r.regulatory_status, r.valid_from, r.valid_to])).toEqual([[RegulatoryStatus.PENDING_GRD, inDays(100), inDays(200)]]);
+    });
+
+    it("leaves a day the ended episode covers to it", async () => {
+      await twoEpisodes();
+      expect((await statusOn(inDays(-250))).map((r) => r.regulatory_status)).toEqual([RegulatoryStatus.ENDED]);
+    });
+
+    it("comes before the ended one on a day neither covers, today being one", async () => {
+      await twoEpisodes();
+      expect((await statusOn(inDays(50))).map((r) => r.regulatory_status)).toEqual([RegulatoryStatus.PENDING_GRD]);
+      expect((await statusOn()).map((r) => r.regulatory_status)).toEqual([RegulatoryStatus.PENDING_GRD]);
+    });
+  });
+
+  /** `held`: by one procedure (two numbers) or by two, which must read the same. */
+  describe.each([
+    ["one procedure", 10, 2],
+    ["two procedures", 11, 1],
+  ])("two stays of a meter in an operation, held by %s", (_label, dossier, no) => {
+    const statusOn = async (date?: string): Promise<number[]> => {
+      const response = await status(`id_sharing_operation=1&subject_ref=${EAN}${date ? `&date=${date}` : ""}`);
+      return (response.body.data as Row[]).map((r) => r.regulatory_status);
+    };
+
+    it("over, then in force: each on its days, the one in force today", async () => {
+      await subscribe(true);
+      await episode({ dossier: 10, status: RegulatoryStatus.ENDED, from: inDays(-90), to: inDays(-31) });
+      await episode({ dossier, no, status: RegulatoryStatus.ACTIVE, from: inDays(-10) });
+      expect(await statusOn(inDays(-31))).toEqual([RegulatoryStatus.ENDED]);
+      expect(await statusOn(inDays(-10))).toEqual([RegulatoryStatus.ACTIVE]);
+      expect(await statusOn()).toEqual([RegulatoryStatus.ACTIVE]);
+    });
+
+    it.each([
+      ["dated", RegulatoryStatus.AUTHORIZED, 60],
+      ["with no dates", RegulatoryStatus.TO_NOTIFY, null],
+    ])("in force, then to come %s: today the one in force, though the other is newer", async (_dates, coming, from) => {
+      await subscribe(true);
+      await episode({ dossier: 10, status: RegulatoryStatus.LEAVING, from: inDays(-90), to: inDays(29) });
+      await episode({ dossier, no, status: coming, from: from === null ? null : inDays(from) });
+      expect(await statusOn()).toEqual([RegulatoryStatus.LEAVING]);
+      expect(await statusOn(inDays(29))).toEqual([RegulatoryStatus.LEAVING]);
+      // Between them no row covers the day, and from its first day the comeback does: the newest, or it.
+      expect(await statusOn(inDays(30))).toEqual([coming]);
+      expect(await statusOn(inDays(60))).toEqual([coming]);
+    });
+
+    it("no row covering today: the newest of the live ones", async () => {
+      await subscribe(true);
+      await episode({ dossier: 10, status: RegulatoryStatus.AUTHORIZED, from: inDays(30), to: inDays(59) });
+      await episode({ dossier, no, status: RegulatoryStatus.TO_NOTIFY });
+      expect(await statusOn()).toEqual([RegulatoryStatus.TO_NOTIFY]);
+      expect(await statusOn(inDays(30))).toEqual([RegulatoryStatus.AUTHORIZED]);
+    });
+  });
+
+  /** A cancelled or excluded entry leaves its own row, withdrawn; some keep the day they were for. */
+  describe.each([
+    ["one procedure", 10, 2],
+    ["two procedures", 11, 1],
+  ])("a stay, then a later one withdrawn, held by %s", (_label, dossier, no) => {
+    /** Today and in ten days. */
+    const reads = async (): Promise<number[][]> => {
+      const read = async (query: string): Promise<number[]> =>
+        ((await status(`id_sharing_operation=1&subject_ref=${EAN}${query}`)).body.data as Row[]).map((r) => r.regulatory_status);
+      return [await read(""), await read(`&date=${addDaysISO(appTodayISO(), 10)}`)];
+    };
+
+    it.each<[string, RegulatoryStatus, number | null, number | null]>([
+      ["to notify, with no dates", RegulatoryStatus.TO_NOTIFY, null, null],
+      ["pending, with no dates", RegulatoryStatus.PENDING_GRD, null, null],
+      ["authorised for a day to come", RegulatoryStatus.AUTHORIZED, 60, 90],
+      ["refused", RegulatoryStatus.REFUSED, null, null],
+      ["over", RegulatoryStatus.ENDED, -90, -31],
+    ])("does not hide the first, %s, whether it kept a date or not", async (_first, first, from, to) => {
+      const day = (days: number | null): string | null => (days === null ? null : inDays(days));
+      await subscribe(true);
+      await episode({ dossier: 10, status: first, from: day(from), to: day(to) });
+      await episode({ dossier, no, status: RegulatoryStatus.WITHDRAWN });
+      expect(await reads()).toEqual([[first], [first]]);
+      await (await db()).query("UPDATE regulatory_link_status SET valid_from = $1 WHERE regulatory_status = 9", [inDays(-60)]);
+      expect(await reads()).toEqual([[first], [first]]);
+    });
+
+    it("is what is left when every stay is withdrawn: the newest, for which the web app shows nothing", async () => {
+      await subscribe(true);
+      await episode({ dossier: 10, status: RegulatoryStatus.WITHDRAWN });
+      await episode({ dossier, no, status: RegulatoryStatus.WITHDRAWN });
+      const [row] = (await status("id_sharing_operation=1")).body.data as Row[];
+      expect([row.regulatory_status, row.regulatory_ref]).toEqual([RegulatoryStatus.WITHDRAWN, String(dossier)]);
+      expect(await reads()).toEqual([[RegulatoryStatus.WITHDRAWN], [RegulatoryStatus.WITHDRAWN]]);
+    });
+  });
+
+  it("a live row comes before a closed one recorded after it (a baseline confirming a past stay)", async () => {
+    await subscribe(true);
+    await episode({ dossier: 11, status: RegulatoryStatus.TO_NOTIFY });
+    await episode({ dossier: 10, status: RegulatoryStatus.ENDED, from: inDays(-90), to: inDays(-31) });
+    const [row] = (await status("id_sharing_operation=1")).body.data as Row[];
+    expect(row.regulatory_status).toBe(RegulatoryStatus.TO_NOTIFY);
+  });
+
+  /** Several rows of one key: it took effect, then a later filing of the same key. */
+  it.each<[string, [RegulatoryStatus, number | null, number | null][], RegulatoryStatus]>([
+    [
+      "in force, a later filing refused: in force",
+      [
+        [RegulatoryStatus.ACTIVE, -90, null],
+        [RegulatoryStatus.REFUSED, null, null],
+      ],
+      RegulatoryStatus.ACTIVE,
+    ],
+    [
+      "in force, a later filing pending: in force",
+      [
+        [RegulatoryStatus.ACTIVE, -90, null],
+        [RegulatoryStatus.PENDING_GRD, null, null],
+      ],
+      RegulatoryStatus.ACTIVE,
+    ],
+    [
+      "in force, a later filing withdrawn that kept its day: in force",
+      [
+        [RegulatoryStatus.ACTIVE, -90, null],
+        [RegulatoryStatus.WITHDRAWN, -10, null],
+      ],
+      RegulatoryStatus.ACTIVE,
+    ],
+    [
+      "replaced, a later filing refused: refused",
+      [
+        [RegulatoryStatus.ENDED, -90, -31],
+        [RegulatoryStatus.REFUSED, null, null],
+      ],
+      RegulatoryStatus.REFUSED,
+    ],
+    ["withdrawn alone, its day kept: withdrawn, the previous key stays", [[RegulatoryStatus.WITHDRAWN, -10, null]], RegulatoryStatus.WITHDRAWN],
+  ])("a key %s", async (_label, filings, expected) => {
+    await subscribe(true);
+    for (const [i, [filed, from, to]] of filings.entries()) {
+      const day = (days: number | null): string | null => (days === null ? null : inDays(days));
+      await episode({ dossier: 10 + i, status: filed, from: day(from), to: day(to), type: RegulatorySubjectType.KEY, ref: "7" });
+    }
+    const response = await status(`id_sharing_operation=1&subject_type=${RegulatorySubjectType.KEY}`);
+    expect((response.body.data as Row[]).map((r) => r.regulatory_status)).toEqual([expected]);
+  });
+
+  it("reads today on the Belgian calendar: past midnight there, still the day before in UTC", async () => {
+    await subscribe(true);
+    await episode({ dossier: 10, status: RegulatoryStatus.LEAVING, from: "2026-01-01", to: "2026-12-17" });
+    await episode({ dossier: 11, status: RegulatoryStatus.AUTHORIZED, from: "2026-12-18", to: "2026-12-31" });
+    await episode({ dossier: 12, status: RegulatoryStatus.WITHDRAWN }); // the newest, covering nothing
+    // Only the date is faked: the timers of the database and of the server stay real.
+    jest.useFakeTimers({
+      now: new Date("2026-12-17T23:30:00Z"),
+      doNotFake: [
+        "hrtime",
+        "nextTick",
+        "performance",
+        "queueMicrotask",
+        "setImmediate",
+        "clearImmediate",
+        "setInterval",
+        "clearInterval",
+        "setTimeout",
+        "clearTimeout",
+      ],
+    });
+    try {
+      expect(appTodayISO()).toBe("2026-12-18");
+      const response = await status("id_sharing_operation=1");
+      expect((response.body.data as Row[]).map((r) => r.regulatory_status)).toEqual([RegulatoryStatus.AUTHORIZED]);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it("filters on a subject type", async () => {

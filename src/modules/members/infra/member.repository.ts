@@ -5,11 +5,25 @@ import { DeleteResult, type QueryRunner } from "typeorm";
 import { Company, Individual, Manager, Member } from "../domain/member.models.js";
 import { MemberLinkQueryDTO, MemberPartialQuery } from "../api/member.dtos.js";
 import { applyFilters, applySorts, FilterDef, SortDef } from "../../../shared/database/filters.js";
+import { memberIncompleteSql } from "../../../shared/member/completeness.js";
 import { withCommunityScope } from "../../../shared/database/withCommunity.js";
 import { User, UserMemberLink } from "../../users/domain/user.models.js";
 import { UserMemberInvitation } from "../../invitations/domain/invitation.models.js";
 import type { IAuthContextRepository } from "../../../shared/context/i-authcontext.repository.js";
 import { Community } from "../../communities/domain/community.models.js";
+
+/**
+ * Leaves out the account of an individual's guardian, linked and invited through the same tables as
+ * the individual's own: shown on the individual's line, it would be cancelled or unlinked as theirs.
+ * Told apart by the guardian's email, the only thing that names them: neither table says in what
+ * capacity an account acts. A company has no line of its own, its manager's account is the one.
+ *
+ * @param email - Path of the account's email. The query binds the member's id as `:id`.
+ */
+function notTheGuardian(email: string): string {
+  return `NOT EXISTS (SELECT 1 FROM individual own_i JOIN manager own_g ON own_g.id = own_i.id_manager
+                       WHERE own_i.id = :id AND LOWER(TRIM(own_g.email)) = LOWER(${email}))`;
+}
 
 @injectable()
 export class MemberRepository implements IMemberRepository {
@@ -31,6 +45,10 @@ export class MemberRepository implements IMemberRepository {
     {
       key: "status",
       apply: (qb, val) => qb.andWhere("member.status = :status", { status: val }),
+    },
+    {
+      key: "incomplete",
+      apply: (qb, val) => qb.andWhere(`${val ? "" : "NOT "}${memberIncompleteSql("member")}`),
     },
   ];
 
@@ -123,6 +141,15 @@ export class MemberRepository implements IMemberRepository {
 
     let qb = manager.createQueryBuilder(Member, "member");
 
+    // What `memberMissingFields` reads, to say which records are incomplete. To-one relations, so
+    // they add no row and leave the pagination alone.
+    qb = qb
+      .leftJoinAndSelect("member.home_address", "home_address")
+      .leftJoinAndSelect("member.billing_address", "billing_address")
+      .leftJoinAndSelect("member.individual_details", "individual")
+      .leftJoinAndSelect("member.company_details", "company")
+      .leftJoinAndSelect("company.manager", "comp_manager");
+
     // Security Scope
     withCommunityScope(qb, "member");
 
@@ -195,21 +222,26 @@ export class MemberRepository implements IMemberRepository {
   }
 
   /**
-   * Finds the active link between a specific member and a user.
+   * Finds the active link between a specific member and a user, or any user when no email is given.
    * Includes the User relation to get email/id.
    */
   async getMemberLink(id_member: number, query: MemberLinkQueryDTO, query_runner?: QueryRunner): Promise<UserMemberLink | null> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
     const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
 
-    return await manager
+    const qb = manager
       .createQueryBuilder(UserMemberLink, "link")
       .leftJoinAndSelect("link.user", "user") // Load User to get the email
       .innerJoin("link.member", "member") // Join member to check community scope
       .where("member.id = :id", { id: id_member })
       .andWhere("member.community = :communityId", { communityId: internal_community_id })
-      .andWhere("user.email = :email", { email: query.email })
-      .getOne();
+      .orderBy("link.id", "DESC");
+    if (query.email) {
+      qb.andWhere("user.email = :email", { email: query.email });
+    } else {
+      qb.andWhere(notTheGuardian("user.email"));
+    }
+    return await qb.getOne();
   }
 
   /**
@@ -219,13 +251,18 @@ export class MemberRepository implements IMemberRepository {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
     const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
 
-    return await manager
+    const qb = manager
       .createQueryBuilder(UserMemberInvitation, "invite")
       .where("invite.member = :id", { id: id_member })
       // Security check: Ensure the invitation belongs to the current community context
       .andWhere("invite.community = :communityId", { communityId: internal_community_id })
-      .andWhere("invite.userEmail =:userEmail", { userEmail: query.email })
-      .getOne();
+      .orderBy("invite.id", "DESC");
+    if (query.email) {
+      qb.andWhere("invite.userEmail = :userEmail", { userEmail: query.email });
+    } else {
+      qb.andWhere(notTheGuardian("invite.userEmail"));
+    }
+    return await qb.getOne();
   }
 
   saveManager(new_manager: Manager, query_runner?: QueryRunner): Promise<Manager> {

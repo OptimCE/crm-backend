@@ -187,6 +187,45 @@ describe("(Functional) Sharing operation consumption upload context", () => {
     });
   });
 
+  it("rejects a workbook whose timestamps are Excel dates: they do not say their zone", async () => {
+    // 2025-03-01 00:00 as a spreadsheet serial.
+    const rows = readings(0, 1, 10).map((row) => ({ ...row, timestamp: 45717 as unknown as string }));
+    const response = await uploadWorkbook(buildProsumerWorkbook(existingEAN, rows));
+
+    await expectWithLog(response, () => {
+      expect(response.status).toBe(400);
+      expect(response.body.error_code).toBe(SHARING_OPERATION_ERRORS.PARSE_EXCEL_DATA.INVALID_DATE_FORMAT.errorCode);
+    });
+    expect(await storedRows("meter_consumption", "ean", existingEAN)).toHaveLength(0);
+  });
+
+  it("reads a cell typed as text with a decimal comma", async () => {
+    // parseFloat read « 0,5 » as 0.
+    const [row] = readings(0, 1, 10);
+    const response = await uploadWorkbook(buildProsumerWorkbook(existingEAN, [{ ...row, gross: "0,5" as unknown as number }]));
+
+    await expectWithLog(response, () => expect(response.status).toBe(200));
+    expect(readingsOf(await storedRows("meter_consumption", "ean", existingEAN))).toEqual([{ ...row, gross: 0.5 }]);
+  });
+
+  it("rejects a cell that is not a number, saying where it is, and stores nothing", async () => {
+    // parseFloat read « 12 kWh » as 12 and left « n/a » out.
+    for (const cell of ["12 kWh", "n/a"]) {
+      const [first, second] = readings(0, 2, 10);
+      const rows = [first, { ...second, inj_gross: cell as unknown as number }];
+      const response = await uploadWorkbook(buildProsumerWorkbook(existingEAN, rows));
+
+      await expectWithLog(response, () => {
+        expect(response.status).toBe(400);
+        expect(response.body.error_code).toBe(SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.INVALID_NUMBER.errorCode);
+        expect(response.body.data).toContain("6");
+        expect(response.body.data).toContain("Injection 1");
+      });
+    }
+    expect(await storedRows("meter_consumption", "ean", existingEAN)).toHaveLength(0);
+    expect(await storedRows("sharing_op_consumption", "id_sharing_operation", existingSharingOpId1)).toHaveLength(0);
+  });
+
   it("stores every reading column of the workbook in its own column", async () => {
     const file = readings(0, 4, 10);
 

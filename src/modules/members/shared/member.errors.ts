@@ -21,6 +21,7 @@ export const MEMBER_ERRORS = {
   PATCH_MEMBER_LINK: {
     MEMBER_NOT_FOUND: new LocalError(50006, "member:patch_member_link.member_not_found"),
     DATABASE_ADD: new LocalError(50007, "member:patch_member_link.database_add"),
+    MEMBER_WITHOUT_EMAIL: new LocalError(50014, "member:patch_member_link.member_without_email"),
   },
   UPDATE_MEMBER: {
     MEMBER_NOT_FOUND: new LocalError(50008, "member:update_member.member_not_found"),
@@ -28,6 +29,7 @@ export const MEMBER_ERRORS = {
     DATABASE_SAVE_MEMBER: new LocalError(500010, "member:update_member.database_save_member"),
     DATABASE_SAVE_INDIVIDUAL: new LocalError(500011, "member:update_member.database_save_individual"),
     DATABASE_SAVE_COMPANY: new LocalError(50012, "member:update_member.database_save_company"),
+    ADDRESS_INCOMPLETE: new LocalError(50015, "member:update_member.address_incomplete"),
   },
   INTEGRITY: {
     MEMBER_HAS_ACTIVE_METERS: new LocalError(50013, "member:integrity.member_has_active_meters"),

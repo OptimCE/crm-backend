@@ -4,6 +4,7 @@ import type { IMemberRepository } from "../domain/i-member.repository.js";
 import { AppDataSource } from "../../../shared/database/database.connector.js";
 import {
   CompanyDTO,
+  CreateManagerDTO,
   CreateMemberDTO,
   IndividualDTO,
   MemberLinkDTO,
@@ -12,16 +13,20 @@ import {
   MembersPartialDTO,
   PatchMemberInviteUserDTO,
   PatchMemberStatusDTO,
+  UpdateManagerDTO,
   UpdateMemberDTO,
 } from "../api/member.dtos.js";
 import { Pagination } from "../../../shared/dtos/ApiResponses.js";
 import { Transactional } from "../../../shared/transactional/transaction.uow.js";
 import { DeleteResult, type QueryRunner } from "typeorm";
+import { isEmail } from "class-validator";
 import { Company, Individual, Manager, Member } from "../domain/member.models.js";
 import logger from "../../../shared/monitor/logger.js";
 import { AppError } from "../../../shared/middlewares/error.middleware.js";
 import type { IAddressRepository } from "../../../shared/address/i-address.repository.js";
-import { toMemberDTO, toMemberPartialDTO } from "../shared/to_dto.js";
+import type { Address } from "../../../shared/address/address.models.js";
+import type { CreateAddressDTO, UpdateAddressDTO } from "../../../shared/address/address.dtos.js";
+import { toMemberDTO, toMemberPartialWithCompletenessDTO } from "../shared/to_dto.js";
 import { UserMemberInvitation } from "../../invitations/domain/invitation.models.js";
 import type { IAuthContextRepository } from "../../../shared/context/i-authcontext.repository.js";
 import { MEMBER_ERRORS } from "../shared/member.errors.js";
@@ -35,6 +40,39 @@ import { NotificationCategory, NotificationChannel } from "../../notifications/s
 import type { IMeterRepository } from "../../meters/domain/i-meter.repository.js";
 import type { IOutboxWriter } from "../../../shared/outbox/i-outbox.writer.js";
 import { memberEvent } from "../shared/member-events.js";
+import { validateChanges } from "../shared/validate-changes.js";
+import { LocalError } from "../../../shared/errors/errors.js";
+
+/** Whether a stored field holds something an update can clear. `false` is the social rate's nothing. */
+function holdsSomething(stored: unknown): boolean {
+  return stored !== undefined && stored !== null && stored !== false && stored !== "";
+}
+
+/**
+ * The fields an update changes, as the audit log and the member's notification name them.
+ *
+ * A field sent with a value is listed, as it always was. One sent empty is listed only when there was
+ * something to clear. Call it before the writes: it reads the member as it is stored.
+ */
+function changedFields(update: UpdateMemberDTO, member: Member): string[] {
+  const individual = member.individual_details;
+  const company = member.company_details;
+  const fields: [name: string, sent: unknown, stored: unknown][] = [
+    ["name", update.name, member.name],
+    ["status", update.status, member.status],
+    ["iban", update.iban, member.IBAN],
+    ["home_address", update.home_address, member.home_address],
+    ["billing_address", update.billing_address, member.billing_address],
+    ["first_name", update.first_name, individual?.first_name],
+    ["email", update.email, individual?.email],
+    ["phone_number", update.phone_number, individual?.phone_number],
+    ["social_rate", update.social_rate, individual?.social_rate],
+    ["nrn", update.NRN, individual?.NRN],
+    ["vat_number", update.vat_number, company?.vat_number],
+    ["manager", update.manager, (individual ?? company)?.manager],
+  ];
+  return fields.filter(([, sent, stored]) => sent !== undefined && (sent !== null || holdsSomething(stored))).map(([name]) => name);
+}
 
 /**
  * Service implementation for managing members.
@@ -79,6 +117,8 @@ export class MemberService implements IMemberService {
   /**
    * Internal shared logic to add a member.
    * Handles address creation and polymorphic entity creation (Individual vs Company).
+   * Only the core is expected (type, name, status, an individual's first name): whatever else is
+   * absent is stored as NULL, and reported by `memberMissingFields` until it is filled in.
    * @param new_member - DTO with member details.
    * @param internal_community_id - Internal community ID for member association.
    * @param query_runner - Database transaction runner.
@@ -90,13 +130,13 @@ export class MemberService implements IMemberService {
     query_runner: QueryRunner,
   ): Promise<Individual | Company | undefined> {
     // const internal_community_id = await this.authContext.getInternalCommunityId(query_runner);
-    const home_address = await this.address_repository.addAddress(new_member.home_address, query_runner);
-    const billing_address = await this.address_repository.addAddress(new_member.billing_address, query_runner);
+    const home_address = new_member.home_address ? await this.address_repository.addAddress(new_member.home_address, query_runner) : null;
+    const billing_address = new_member.billing_address ? await this.address_repository.addAddress(new_member.billing_address, query_runner) : null;
     const member_model = query_runner.manager.create(Member, {
       name: new_member.name,
       member_type: new_member.member_type,
       status: new_member.status,
-      IBAN: new_member.iban,
+      IBAN: new_member.iban ?? null,
       home_address: home_address, // Link the saved address entity
       billing_address: billing_address, // Link the saved address entity
       community: { id: internal_community_id },
@@ -125,19 +165,19 @@ export class MemberService implements IMemberService {
       const individual_model = query_runner.manager.create(Individual, {
         id: saved_member.id, // Shared Primary Key
         first_name: new_member.first_name,
-        NRN: new_member.NRN,
-        email: new_member.email,
-        phone_number: new_member.phone_number,
-        social_rate: new_member.social_rate,
-        manager: manager ? manager : null,
+        NRN: new_member.NRN ?? null,
+        email: new_member.email ?? null,
+        phone_number: new_member.phone_number ?? null,
+        social_rate: new_member.social_rate ?? false,
+        manager: manager ?? null,
       });
 
       return await this.member_repository.saveIndividual(individual_model, query_runner);
     } else if (new_member.member_type === MemberType.COMPANY) {
       const company_model = query_runner.manager.create(Company, {
         id: saved_member.id, // Shared Primary Key
-        vat_number: new_member.vat_number,
-        manager: manager,
+        vat_number: new_member.vat_number ?? null,
+        manager: manager ?? null,
       });
 
       return await this.member_repository.saveCompany(company_model, query_runner);
@@ -277,31 +317,46 @@ export class MemberService implements IMemberService {
    */
   async getMembersList(query: MemberPartialQuery): Promise<[MembersPartialDTO[], Pagination]> {
     const [values, total]: [Member[], number] = await this.member_repository.getMembersList(query);
-    const return_values = values.map((value) => toMemberPartialDTO(value));
+    const return_values = values.map((value) => toMemberPartialWithCompletenessDTO(value));
     const total_pages = Math.ceil(total / query.limit);
     return [return_values, { page: query.page, limit: query.limit, total: total, total_pages: total_pages }];
   }
   /**
    * Invites a user to become a member (creates association).
+   * Without an explicit email, the invitation goes to the one on the member's record: the
+   * individual's, or the company's manager's. That field is optional, so it may not exist.
    * @param patched_member_invite_user - DTO containing user email.
    * @param query_runner - Database transaction runner.
-   * @throws AppError if member not found or DB error.
+   * @throws AppError if member not found, if there is no email to invite, or DB error.
    */
   @Transactional()
   async patchMemberLink(patched_member_invite_user: PatchMemberInviteUserDTO, query_runner?: QueryRunner): Promise<void> {
-    const value: Member | null = await this.member_repository.getMember(patched_member_invite_user.id_member, query_runner);
+    const given_email = patched_member_invite_user.user_email;
+    const value: Member | null = given_email
+      ? await this.member_repository.getMember(patched_member_invite_user.id_member, query_runner)
+      : await this.member_repository.getFullMember(patched_member_invite_user.id_member, query_runner);
     if (!value) {
       logger.error({ operation: "patchMemberLink" }, `No member found with id ${patched_member_invite_user.id_member} found`);
       throw new AppError(MEMBER_ERRORS.PATCH_MEMBER_LINK.MEMBER_NOT_FOUND, 400);
     }
+    const user_email = (given_email || value.individual_details?.email || value.company_details?.manager?.email || "").trim();
+    if (!user_email) {
+      logger.warn({ operation: "patchMemberLink", id_member: value.id }, "Cannot invite a member whose record has no email");
+      throw new AppError(MEMBER_ERRORS.PATCH_MEMBER_LINK.MEMBER_WITHOUT_EMAIL, 400);
+    }
+    // The request's own email is validated; the record's may predate the check on a manager's.
+    if (!isEmail(user_email)) {
+      const { errorCode, message } = MEMBER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.EMAIL;
+      throw new AppError(new LocalError(errorCode, message, "user_email"), 422);
+    }
     try {
-      await this.member_repository.addInvitationToMember(patched_member_invite_user.id_member, patched_member_invite_user.user_email, query_runner);
+      await this.member_repository.addInvitationToMember(patched_member_invite_user.id_member, user_email, query_runner);
       await this.auditLogService.log(
         {
           action: AUDIT_ACTIONS.MEMBER_USER_LINK_INVITED,
           entity_type: "member_user_link",
           entity_id: String(patched_member_invite_user.id_member),
-          payload: { user_email: patched_member_invite_user.user_email },
+          payload: { user_email },
         },
         query_runner,
       );
@@ -353,8 +408,85 @@ export class MemberService implements IMemberService {
     }
   }
   /**
+   * The address a member ends up with: the update merged into the current one, found or created.
+   *
+   * An address is whole or absent. A member may have none yet, in which case the update has to bring
+   * all of it; and a blank part must not erase one of an address that is complete. A part the stored
+   * address already lacks is left as it is: an old record stays editable.
+   * @throws AppError if the update leaves the address without a street, number, postcode or city, or
+   *   on a DB error.
+   */
+  private async saveMergedAddress(current: Address | null, update: UpdateAddressDTO, query_runner: QueryRunner): Promise<Address> {
+    const merged = (part: "street" | "number" | "postcode" | "city"): string => {
+      const stored = current?.[part] ?? "";
+      const next = update[part] === undefined ? stored : (update[part] ?? "").trim();
+      if (next.trim() === "" && (!current || stored.trim() !== "")) {
+        logger.warn({ operation: "updateMember", part }, "An address of the update is incomplete");
+        throw new AppError(MEMBER_ERRORS.UPDATE_MEMBER.ADDRESS_INCOMPLETE, 400);
+      }
+      return next;
+    };
+    const next: CreateAddressDTO = {
+      street: merged("street"),
+      number: merged("number"),
+      city: merged("city"),
+      postcode: merged("postcode"),
+      supplement: (update.supplement === undefined ? current?.supplement : update.supplement)?.trim() || undefined,
+      // Where the address was picked from. It describes the address sent, not the current one.
+      country: update.country ?? current?.country,
+      best_address_id: update.best_address_id,
+      latitude: update.latitude ?? undefined,
+      longitude: update.longitude ?? undefined,
+    };
+    try {
+      // This will either find an existing matching address ID or create a new one
+      return await this.address_repository.addAddress(next, query_runner);
+    } catch (err) {
+      logger.error({ operation: "updateMember", error: err }, `An error occured while saving/fetching the address`);
+      throw new AppError(MEMBER_ERRORS.UPDATE_MEMBER.DATABASE_SAVE_ADDRESS, 400);
+    }
+  }
+
+  /**
+   * The manager a member ends up with: the update merged into the one it has, on the SAME row, or a
+   * new one. Saved here, on `query_runner`: the relation has no cascade, so saving the member's
+   * details alone would drop the edits, and a later failure must roll them back too.
+   * @param failure - The error to answer with when the row cannot be saved.
+   * @throws AppError if what the update changes is not valid, or on a DB error.
+   */
+  private async saveMergedManager(
+    current: Manager | null,
+    update: UpdateManagerDTO,
+    id_community: number,
+    failure: LocalError,
+    query_runner: QueryRunner,
+  ): Promise<Manager> {
+    const merged = (field: "NRN" | "name" | "surname" | "email"): string => (update[field] === undefined ? current?.[field] : update[field]) ?? "";
+    const next: CreateManagerDTO = {
+      NRN: merged("NRN"),
+      name: merged("name"),
+      surname: merged("surname"),
+      email: merged("email"),
+      phone_number: update.phone_number === undefined ? current?.phone_number : update.phone_number,
+    };
+    await validateChanges(CreateManagerDTO, next, current);
+    const manager = current ? Object.assign(current, next) : query_runner.manager.create(Manager, { ...next, community: { id: id_community } });
+    try {
+      return await this.member_repository.saveManager(manager, query_runner);
+    } catch (err) {
+      logger.error({ operation: "updateMember", error: err }, "Error while updating guardian to the database");
+      throw new AppError(failure, 400);
+    }
+  }
+
+  /**
    * Updates an existing member's details.
    * Handles address updates (create new/link) and type-specific details.
+   *
+   * A field left out is unchanged; an optional one sent null is cleared. An address or a manager sent
+   * null is detached: its row stays, since other records may share it (addresses are deduplicated)
+   * and nothing here deletes an orphan. An account already linked or invited stays so, whatever
+   * becomes of the email it was invited with.
    * @param update_dto - DTO with updated fields.
    * @param query_runner - Database transaction runner.
    * @throws AppError if member not found or DB error.
@@ -384,47 +516,27 @@ export class MemberService implements IMemberService {
       }
     }
 
-    const status_before = member.status;
-    if (update_dto.name) member.name = update_dto.name;
-    if (update_dto.status) member.status = update_dto.status;
-    if (update_dto.iban) member.IBAN = update_dto.iban;
-
-    // 3. Handle Home Address Change (Create/Link New)
-    if (update_dto.home_address) {
-      // Construct the "Effective" new address by merging existing + updates
-      const next_home_address = {
-        street: update_dto.home_address.street ?? member.home_address.street,
-        number: update_dto.home_address.number ?? member.home_address.number,
-        city: update_dto.home_address.city ?? member.home_address.city,
-        postcode: update_dto.home_address.postcode ?? member.home_address.postcode, // Ensure this matches your DTO field name (zip_code vs postcode)
-        // Assuming 'supplement' is in your models/DTOs
-        supplement: update_dto.home_address.supplement ?? member.home_address.supplement,
-      };
-
-      // This will either find an existing matching address ID or create a new one
-      try {
-        member.home_address = await this.address_repository.addAddress(next_home_address, query_runner);
-      } catch (err) {
-        logger.error({ operation: "updateMember", error: err }, `An error occured while saving/fetching the address`);
-        throw new AppError(MEMBER_ERRORS.UPDATE_MEMBER.DATABASE_SAVE_ADDRESS, 400);
-      }
+    // The DTO cannot refuse it: it does not know the member's type, and a company has no first name.
+    if (member.member_type === MemberType.INDIVIDUAL && update_dto.first_name === null) {
+      const { errorCode, message } = MEMBER_ERRORS.GENERIC_VALIDATION.EMPTY;
+      throw new AppError(new LocalError(errorCode, message, "first_name"), 422);
     }
 
-    // 4. Handle Billing Address Change (Create/Link New)
-    if (update_dto.billing_address) {
-      const next_billing_address = {
-        street: update_dto.billing_address.street ?? member.billing_address.street,
-        number: update_dto.billing_address.number ?? member.billing_address.number,
-        city: update_dto.billing_address.city ?? member.billing_address.city,
-        postcode: update_dto.billing_address.postcode ?? member.billing_address.postcode,
-        supplement: update_dto.billing_address.supplement ?? member.billing_address.supplement,
-      };
-      try {
-        member.billing_address = await this.address_repository.addAddress(next_billing_address, query_runner);
-      } catch (err) {
-        logger.error({ operation: "updateMember", error: err }, `An error occured while saving/fetching the address`);
-        throw new AppError(MEMBER_ERRORS.UPDATE_MEMBER.DATABASE_SAVE_ADDRESS, 400);
-      }
+    const changed_fields = changedFields(update_dto, member);
+    const status_before = member.status;
+    if (update_dto.name !== undefined) member.name = update_dto.name;
+    if (update_dto.status !== undefined) member.status = update_dto.status;
+    if (update_dto.iban !== undefined) member.IBAN = update_dto.iban;
+
+    // 3. Handle Home Address Change (Create/Link New, or detach)
+    if (update_dto.home_address !== undefined) {
+      member.home_address = update_dto.home_address && (await this.saveMergedAddress(member.home_address, update_dto.home_address, query_runner));
+    }
+
+    // 4. Handle Billing Address Change (Create/Link New, or detach)
+    if (update_dto.billing_address !== undefined) {
+      member.billing_address =
+        update_dto.billing_address && (await this.saveMergedAddress(member.billing_address, update_dto.billing_address, query_runner));
     }
 
     // 5. Save Base Member (Update links to addresses and base fields)
@@ -443,55 +555,14 @@ export class MemberService implements IMemberService {
       const ind = member.individual_details;
 
       if (update_dto.first_name) ind.first_name = update_dto.first_name;
-      if (update_dto.NRN) ind.NRN = update_dto.NRN;
-      if (update_dto.email) ind.email = update_dto.email;
-
-      // Handle boolean update (check strictly for undefined)
-      if (update_dto.social_rate !== undefined) ind.social_rate = update_dto.social_rate;
-
-      // Handle nullable phone
-      if (update_dto.phone_number !== undefined) ind.phone_number = update_dto.phone_number || null;
-
-      if (update_dto.manager) {
-        let manager: Manager;
-        if (ind.manager) {
-          // Update
-          if (update_dto.manager.email) {
-            ind.manager.email = update_dto.manager.email;
-          }
-          if (update_dto.manager.NRN) {
-            ind.manager.NRN = update_dto.manager.NRN;
-          }
-          if (update_dto.manager.name) {
-            ind.manager.name = update_dto.manager.name;
-          }
-          if (update_dto.manager.surname) {
-            ind.manager.surname = update_dto.manager.surname;
-          }
-          if (update_dto.manager.phone_number) {
-            ind.manager.phone_number = update_dto.manager.phone_number;
-          }
-          // Keep the SAME row: leaving this null used to unlink the guardian.
-          manager = ind.manager;
-        } else {
-          // Create
-          manager = query_runner.manager.create(Manager, {
-            NRN: update_dto.manager.NRN,
-            email: update_dto.manager.email,
-            name: update_dto.manager.name,
-            surname: update_dto.manager.surname,
-            phone_number: update_dto.manager.phone_number,
-            community: { id: member.community.id },
-          });
-        }
-        // The relation has no cascade, so saving the individual alone would drop the guardian's
-        // edits. Save it on `query_runner`: a later failure must roll it back too.
-        try {
-          ind.manager = await this.member_repository.saveManager(manager, query_runner);
-        } catch (err) {
-          logger.error({ operation: "updateMember", error: err }, "Error while updating guardian to the database");
-          throw new AppError(MEMBER_ERRORS.UPDATE_MEMBER.DATABASE_SAVE_MEMBER, 400);
-        }
+      if (update_dto.NRN !== undefined) ind.NRN = update_dto.NRN;
+      if (update_dto.email !== undefined) ind.email = update_dto.email;
+      if (update_dto.phone_number !== undefined) ind.phone_number = update_dto.phone_number;
+      if (update_dto.social_rate !== undefined) ind.social_rate = update_dto.social_rate ?? false;
+      if (update_dto.manager !== undefined) {
+        const failure = MEMBER_ERRORS.UPDATE_MEMBER.DATABASE_SAVE_MEMBER;
+        ind.manager =
+          update_dto.manager && (await this.saveMergedManager(ind.manager, update_dto.manager, member.community.id, failure, query_runner));
       }
       try {
         await this.member_repository.saveIndividual(ind, query_runner);
@@ -502,47 +573,11 @@ export class MemberService implements IMemberService {
     } else if (member.member_type === MemberType.COMPANY && member.company_details) {
       const comp = member.company_details;
 
-      if (update_dto.vat_number) comp.vat_number = update_dto.vat_number;
-
-      if (update_dto.manager) {
-        let manager: Manager;
-        if (comp.manager) {
-          // Update
-          if (update_dto.manager.email) {
-            comp.manager.email = update_dto.manager.email;
-          }
-          if (update_dto.manager.NRN) {
-            comp.manager.NRN = update_dto.manager.NRN;
-          }
-          if (update_dto.manager.name) {
-            comp.manager.name = update_dto.manager.name;
-          }
-          if (update_dto.manager.surname) {
-            comp.manager.surname = update_dto.manager.surname;
-          }
-          if (update_dto.manager.phone_number) {
-            comp.manager.phone_number = update_dto.manager.phone_number;
-          }
-          // Keep the SAME row: leaving this null broke every edit (company.id_manager is NOT NULL).
-          manager = comp.manager;
-        } else {
-          // Create
-          manager = query_runner.manager.create(Manager, {
-            NRN: update_dto.manager.NRN,
-            email: update_dto.manager.email,
-            name: update_dto.manager.name,
-            surname: update_dto.manager.surname,
-            phone_number: update_dto.manager.phone_number,
-            community: { id: member.community.id },
-          });
-        }
-        // Same as for an individual: no cascade, so save the representative itself, on `query_runner`.
-        try {
-          comp.manager = await this.member_repository.saveManager(manager, query_runner);
-        } catch (err) {
-          logger.error({ operation: "updateMember", error: err }, "Error while updating guardian to the database");
-          throw new AppError(MEMBER_ERRORS.UPDATE_MEMBER.DATABASE_SAVE_COMPANY, 400);
-        }
+      if (update_dto.vat_number !== undefined) comp.vat_number = update_dto.vat_number;
+      if (update_dto.manager !== undefined) {
+        const failure = MEMBER_ERRORS.UPDATE_MEMBER.DATABASE_SAVE_COMPANY;
+        comp.manager =
+          update_dto.manager && (await this.saveMergedManager(comp.manager, update_dto.manager, member.community.id, failure, query_runner));
       }
 
       try {
@@ -553,20 +588,6 @@ export class MemberService implements IMemberService {
       }
     }
 
-    const changed_fields: string[] = [
-      ...(update_dto.name !== undefined ? ["name"] : []),
-      ...(update_dto.status !== undefined ? ["status"] : []),
-      ...(update_dto.iban !== undefined ? ["iban"] : []),
-      ...(update_dto.home_address !== undefined ? ["home_address"] : []),
-      ...(update_dto.billing_address !== undefined ? ["billing_address"] : []),
-      ...(update_dto.first_name !== undefined ? ["first_name"] : []),
-      ...(update_dto.email !== undefined ? ["email"] : []),
-      ...(update_dto.phone_number !== undefined ? ["phone_number"] : []),
-      ...(update_dto.social_rate !== undefined ? ["social_rate"] : []),
-      ...(update_dto.NRN !== undefined ? ["nrn"] : []),
-      ...(update_dto.vat_number !== undefined ? ["vat_number"] : []),
-      ...(update_dto.manager !== undefined ? ["manager"] : []),
-    ];
     await this.auditLogService.log(
       {
         action: AUDIT_ACTIONS.MEMBER_UPDATED,
@@ -603,7 +624,7 @@ export class MemberService implements IMemberService {
    * Retrieves the link status between a member and a user.
    * Checks for active link or pending invitation.
    * @param id_member - ID of the member.
-   * @param query - Email of the user targetted by the query
+   * @param query - Email of the user targetted by the query; any linked or invited user without one
    * @returns MemberLinkDTO struct.
    */
   async getMemberLink(id_member: number, query: MemberLinkQueryDTO): Promise<MemberLinkDTO> {

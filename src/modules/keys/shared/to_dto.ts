@@ -1,11 +1,12 @@
 import type { AllocationKey, Consumer, Iteration } from "../domain/key.models.js";
-import type { ConsumerDTO, IterationDTO, KeyDTO, KeyPartialDTO } from "../api/key.dtos.js";
+import type { ConsumerDTO, IterationDTO, KeyConformityDTO, KeyDTO, KeyPartialDTO } from "../api/key.dtos.js";
 
-export function toKeyPartialDTO(key: AllocationKey): KeyPartialDTO {
+export function toKeyPartialDTO(key: AllocationKey, conformity?: KeyConformityDTO): KeyPartialDTO {
   return {
     id: key.id,
     name: key.name,
     description: key.description,
+    ...(conformity && { conformity }),
   };
 }
 function toConsumerDTO(consumer: Consumer): ConsumerDTO {
@@ -23,11 +24,12 @@ function toIterationDTO(iteration: Iteration): IterationDTO {
     consumers: iteration.consumers.map((consumer) => toConsumerDTO(consumer)),
   };
 }
-export function toKeyDTO(key: AllocationKey): KeyDTO {
+export function toKeyDTO(key: AllocationKey, conformity?: KeyConformityDTO): KeyDTO {
   return {
     id: key.id,
     name: key.name,
     description: key.description,
     iterations: key.iterations.map((iteration) => toIterationDTO(iteration)),
+    ...(conformity && { conformity }),
   };
 }

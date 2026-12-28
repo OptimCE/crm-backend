@@ -267,6 +267,63 @@ meter_router.patch(
   roleChecker(Role.GESTIONNAIRE),
   meter_controller.deactivateMeter.bind(meter_controller),
 );
+// PATCH (/data/future): Edit a meter data record that has not started yet, its start date included, or
+// correct the start date of one that has
+meter_router.patch(
+  "/data/future",
+  /* #swagger.summary = 'Edit a future meter data record, or correct the start date of a started one'
+       #swagger.tags = ['Meters']
+       #swagger.requestBody = {
+           required: true,
+           content: {
+               "application/json": {
+                   schema: { $ref: "#/components/schemas/UpdateFutureMeterDataDTO" }
+               }
+           }
+       }
+       #swagger.responses[200] = { $ref: '#/components/responses/MeterDataPatchSuccess' }
+       #swagger.responses[400] = { $ref: '#/components/responses/BadRequest' }
+       #swagger.responses[401] = { $ref: '#/components/responses/Unauthorized' }
+       #swagger.responses[403] = { $ref: '#/components/responses/Forbidden' }
+       #swagger.security = [{
+            "UserIdChecker": [],
+            "CommunityIdChecker": [],
+            "MinRoleChecker": []
+       }]
+    */
+  idChecker(),
+  communityIdChecker(),
+  roleChecker(Role.GESTIONNAIRE),
+  meter_controller.updateFutureMeterData.bind(meter_controller),
+);
+// PATCH (/data/complete): Fill the empty fields of a meter and of its record in force, without a new period
+meter_router.patch(
+  "/data/complete",
+  /* #swagger.summary = 'Complete a meter: fill its empty fields, without creating a period'
+       #swagger.tags = ['Meters']
+       #swagger.requestBody = {
+           required: true,
+           content: {
+               "application/json": {
+                   schema: { $ref: "#/components/schemas/CompleteMeterDataDTO" }
+               }
+           }
+       }
+       #swagger.responses[200] = { $ref: '#/components/responses/MeterDataPatchSuccess' }
+       #swagger.responses[400] = { $ref: '#/components/responses/BadRequest' }
+       #swagger.responses[401] = { $ref: '#/components/responses/Unauthorized' }
+       #swagger.responses[403] = { $ref: '#/components/responses/Forbidden' }
+       #swagger.security = [{
+            "UserIdChecker": [],
+            "CommunityIdChecker": [],
+            "MinRoleChecker": []
+       }]
+    */
+  idChecker(),
+  communityIdChecker(),
+  roleChecker(Role.GESTIONNAIRE),
+  meter_controller.completeMeterData.bind(meter_controller),
+);
 // PATCH (/data/delete): Delete a future meter data
 meter_router.patch(
   "/data/delete",

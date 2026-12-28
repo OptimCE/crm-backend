@@ -25,7 +25,8 @@ export enum RegulatoryStatus {
 
 /**
  * One episode of a meter (EAN) or key in a sharing operation, opened by one dossier of the
- * administrative annexe. READ-ONLY for the core: only the annexe writes it, through the four effect
+ * administrative annexe: one per stay when the dossier takes the meter in, out and in again
+ * (the column `episode_no`, which nothing here reads, so it is not mapped). READ-ONLY for the core: only the annexe writes it, through the four effect
  * columns its DB role may update (postgres/provision/30-crm-grants.sql). The core never emits an
  * outbox event for it. See database_script/2026-10-29_regulatory_link_status.sql for the
  * exclusion constraint that keeps an EAN in one operation per date.

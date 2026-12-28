@@ -1,7 +1,7 @@
 import { jest } from "@jest/globals";
 import { SUCCESS } from "../../../src/shared/errors/errors.js";
 import type { Member } from "../../../src/modules/members/domain/member.models.js";
-import { toMemberDTO, toMemberPartialDTO } from "../../../src/modules/members/shared/to_dto.js";
+import { toMemberDTO, toMemberPartialWithCompletenessDTO } from "../../../src/modules/members/shared/to_dto.js";
 import { MEMBER_ERRORS } from "../../../src/modules/members/shared/member.errors.js";
 import { MemberStatus, MemberType } from "../../../src/modules/members/shared/member.types.js";
 import { ORGS_ADMIN } from "../../utils/shared.consts.js";
@@ -57,8 +57,17 @@ export const mockIndividualEntity: Member = {
   company_details: undefined,
 };
 
+/** An individual holding nothing but the core: what the API accepts since most fields are optional. */
+export const mockBareIndividualEntity: Member = {
+  ...mockIndividualEntity,
+  IBAN: null,
+  home_address: null,
+  billing_address: null,
+  individual_details: { ...mockIndividualEntity.individual_details!, NRN: null, email: null, phone_number: null },
+};
+
 export const mockMemberDTO = toMemberDTO(mockIndividualEntity);
-export const mockMemberPartialDTO = toMemberPartialDTO(mockIndividualEntity);
+export const mockMemberPartialDTO = toMemberPartialWithCompletenessDTO(mockIndividualEntity);
 
 // JSON compatible
 export const mockMemberDTOJSON = JSON.parse(JSON.stringify(mockMemberDTO));
@@ -209,15 +218,19 @@ export const testCasesGetMemberLink = [
     },
   },
   {
-    description: "Fail (email missing)",
+    // The member's record may hold no email: any account linked to them answers.
+    description: "Success (no email given)",
     id: 1,
-    status_code: 422,
+    status_code: 200,
     orgs: ORGS_ADMIN,
-    expected_error_code: MEMBER_ERRORS.GENERIC_VALIDATION.EMPTY.errorCode,
-    expected_data: MEMBER_ERRORS.GENERIC_VALIDATION.EMPTY.message, // 2=INACTIVE
-    translation_field: { field: "email" },
+    expected_error_code: SUCCESS,
+    expected_data: { user_email: "self@test.com", status: 1, user_id: 6, id: 2 },
     query: {},
-    mocks: {},
+    mocks: {
+      memberRepo: {
+        getMemberLink: jest.fn(() => Promise.resolve({ user: { email: "self@test.com", id: 6 }, id: 2 })),
+      },
+    },
   },
   {
     description: "Fail (email wrong format)",
@@ -235,6 +248,8 @@ export const testCasesGetMemberLink = [
 ];
 
 // 4. Add Member
+const addressNotGiven = jest.fn(() => Promise.resolve(mockAddress));
+
 export const testCasesAddMember = [
   {
     description: "Success (Individual)",
@@ -266,21 +281,42 @@ export const testCasesAddMember = [
     },
   },
   {
-    description: "Fail (Validation - Individual Missing NRN)",
+    description: "Success (Individual with the core only)",
+    body: { name: "New Member", member_type: MemberType.INDIVIDUAL, status: MemberStatus.ACTIVE, first_name: "John" },
+    status_code: 200,
+    orgs: ORGS_ADMIN,
+    expected_error_code: SUCCESS,
+    expected_data: "success",
+    expected_not_called: [addressNotGiven],
+    mocks: {
+      authContext: { getInternalCommunityId: jest.fn(() => Promise.resolve(1)) },
+      addressRepo: { addAddress: addressNotGiven },
+      memberRepo: {
+        saveMember: jest.fn(() => Promise.resolve({ id: 1 })),
+        saveIndividual: jest.fn(() => Promise.resolve({})),
+      },
+    },
+  },
+  {
+    description: "Fail (Validation - Individual without a first name)",
+    body: { name: "New Member", member_type: MemberType.INDIVIDUAL, status: MemberStatus.ACTIVE, first_name: " " },
+    status_code: 422,
+    translation_field: { field: "first_name" },
+    orgs: ORGS_ADMIN,
+    expected_error_code: MEMBER_ERRORS.GENERIC_VALIDATION.EMPTY.errorCode,
+    expected_data: MEMBER_ERRORS.GENERIC_VALIDATION.EMPTY.message,
+    mocks: {},
+  },
+  {
+    description: "Fail (Validation - incomplete address)",
     body: {
       name: "New Member",
-      member_type: MemberType.INDIVIDUAL,
+      member_type: MemberType.COMPANY,
       status: MemberStatus.ACTIVE,
-      iban: "BE123",
-      home_address: { street: "S", number: "1", city: "C", postcode: "1000" },
-      billing_address: { street: "S", number: "1", city: "C", postcode: "1000" },
-      first_name: "John",
-      // NRN missing
-      email: "j@t.com",
-      social_rate: false,
+      home_address: { street: "S", number: "1", city: "", postcode: "1000" },
     },
     status_code: 422,
-    translation_field: { field: "NRN" },
+    translation_field: { field: "city" },
     orgs: ORGS_ADMIN,
     expected_error_code: MEMBER_ERRORS.GENERIC_VALIDATION.EMPTY.errorCode,
     expected_data: MEMBER_ERRORS.GENERIC_VALIDATION.EMPTY.message,
@@ -314,6 +350,7 @@ export const testCasesAddMember = [
 // 5. Update Member
 // The active-meters guard must refuse INACTIVE before any address or member write.
 const updateDeactivateAddAddress = jest.fn(() => Promise.resolve(mockAddress));
+const updateIncompleteAddAddress = jest.fn(() => Promise.resolve(mockAddress));
 const updateDeactivateSaveMember = jest.fn(() => Promise.resolve(mockIndividualEntity));
 
 export const testCasesUpdateMember = [
@@ -425,6 +462,38 @@ export const testCasesUpdateMember = [
       },
     },
   },
+  {
+    // Nothing to merge into: the member has no address yet.
+    description: "Fail (Part of an address for a member that has none)",
+    body: { id: 1, home_address: { street: "New St" } },
+    status_code: 400,
+    orgs: ORGS_ADMIN,
+    expected_error_code: MEMBER_ERRORS.UPDATE_MEMBER.ADDRESS_INCOMPLETE.errorCode,
+    expected_data: MEMBER_ERRORS.UPDATE_MEMBER.ADDRESS_INCOMPLETE.message,
+    expected_not_called: [updateIncompleteAddAddress],
+    mocks: {
+      memberRepo: {
+        getFullMember: jest.fn(() => Promise.resolve({ ...mockBareIndividualEntity })),
+      },
+      addressRepo: { addAddress: updateIncompleteAddAddress },
+    },
+  },
+  {
+    description: "Success (A whole address for a member that has none)",
+    body: { id: 1, home_address: { street: "New St", number: "2", city: "Brussels", postcode: "1000" } },
+    status_code: 200,
+    orgs: ORGS_ADMIN,
+    expected_error_code: SUCCESS,
+    expected_data: "success",
+    mocks: {
+      memberRepo: {
+        getFullMember: jest.fn(() => Promise.resolve({ ...mockBareIndividualEntity })),
+        saveMember: jest.fn(() => Promise.resolve(mockIndividualEntity)),
+        saveIndividual: jest.fn(() => Promise.resolve({})),
+      },
+      addressRepo: { addAddress: jest.fn(() => Promise.resolve(mockAddress)) },
+    },
+  },
 ];
 
 // 6. Patch Status
@@ -534,6 +603,33 @@ export const testCasesPatchMemberInvite = [
       memberRepo: {
         getMember: jest.fn(() => Promise.resolve(mockIndividualEntity)),
         addInvitationToMember: jest.fn(() => Promise.reject(new Error("Fail"))),
+      },
+    },
+  },
+  {
+    description: "Success (no email given: the one on the record)",
+    body: { id_member: 1 },
+    status_code: 200,
+    orgs: ORGS_ADMIN,
+    expected_error_code: SUCCESS,
+    expected_data: "success",
+    mocks: {
+      memberRepo: {
+        getFullMember: jest.fn(() => Promise.resolve(mockIndividualEntity)),
+        addInvitationToMember: jest.fn(() => Promise.resolve()),
+      },
+    },
+  },
+  {
+    description: "Fail (no email given and none on the record)",
+    body: { id_member: 1, user_email: "" },
+    status_code: 400,
+    orgs: ORGS_ADMIN,
+    expected_error_code: MEMBER_ERRORS.PATCH_MEMBER_LINK.MEMBER_WITHOUT_EMAIL.errorCode,
+    expected_data: MEMBER_ERRORS.PATCH_MEMBER_LINK.MEMBER_WITHOUT_EMAIL.message,
+    mocks: {
+      memberRepo: {
+        getFullMember: jest.fn(() => Promise.resolve(mockBareIndividualEntity)),
       },
     },
   },

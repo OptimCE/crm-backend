@@ -68,9 +68,32 @@ describe("(Functional) GET /me/members — missing_fields", () => {
     const response = await getMyMembers(AUTH_USER_MEMBER_1);
 
     await expectWithLog(response, () => {
-      // Whitespace, not NULL: every one of these columns is NOT NULL in the
-      // DDL, so "missing" can only ever be an empty or blank string.
+      // Whitespace: rows from before the fields became optional may hold a blank
+      // string, which is missing just as NULL is.
       expect(missingFor(response, 1)).toEqual(["iban"]);
+    });
+  });
+
+  it("lists a member whose optional fields are NULL, and names each of them", async () => {
+    await sql(`UPDATE member SET iban = NULL, id_home_address = NULL, id_billing_address = NULL WHERE id = 1`);
+    await sql(`UPDATE individual SET nrn = NULL, email = NULL, id_manager = NULL WHERE id = 1`);
+
+    const response = await getMyMembers(AUTH_USER_MEMBER_1);
+
+    await expectWithLog(response, () => {
+      // The manager of an individual is a guardian, when there is one: not missing.
+      expect(missingFor(response, 1)).toEqual(["iban", "nrn", "email", "home_address", "billing_address"]);
+    });
+  });
+
+  it("reports a company without its representative", async () => {
+    await linkUserToAllMembersOfCommunity1(AUTH_USER_MEMBER_1);
+    await sql(`UPDATE company SET id_manager = NULL, vat_number = NULL WHERE id = 2`);
+
+    const response = await getMyMembers(AUTH_USER_MEMBER_1);
+
+    await expectWithLog(response, () => {
+      expect(missingFor(response, 2)).toEqual(["vat_number", "manager"]);
     });
   });
 
@@ -136,6 +159,30 @@ describe("(Functional) GET /me/members — missing_fields", () => {
    * while each of those members is told they are fine is the failure this test
    * exists to catch.
    */
+  it.each([
+    ["a blank IBAN", `UPDATE member SET iban = '' WHERE id = 1`],
+    ["an IBAN made of a tab", `UPDATE member SET iban = E'\\t' WHERE id = 1`],
+    ["a NULL IBAN", `UPDATE member SET iban = NULL WHERE id = 1`],
+    ["no home address", `UPDATE member SET id_home_address = NULL WHERE id = 1`],
+    ["no billing address", `UPDATE member SET id_billing_address = NULL WHERE id = 1`],
+    ["a blank city", `UPDATE address SET city = '  ' WHERE id = (SELECT id_billing_address FROM member WHERE id = 2)`],
+    ["a NULL NRN", `UPDATE individual SET nrn = NULL WHERE id = 1`],
+    ["a NULL email", `UPDATE individual SET email = NULL WHERE id = 1`],
+    ["a NULL VAT number", `UPDATE company SET vat_number = NULL WHERE id = 2`],
+    ["a company without a manager", `UPDATE company SET id_manager = NULL WHERE id = 2`],
+    ["an absent sub-type row", `DELETE FROM individual WHERE id = 1`],
+  ])("agrees with the manager dashboard on one member with %s", async (_case, statement) => {
+    await sql(statement);
+    await linkUserToAllMembersOfCommunity1(AUTH_USER_MEMBER_1);
+
+    const [mine, dashboard] = await Promise.all([getMyMembers(AUTH_USER_MEMBER_1), getCommunityDashboard()]);
+
+    await expectWithLog(mine, () => {
+      expect(members(mine).filter((m) => (m.missing_fields ?? []).length > 0)).toHaveLength(1);
+      expect((dashboard.body.data as CommunityDashboardDTO).members.incomplete).toBe(1);
+    });
+  });
+
   it("agrees with the manager dashboard's members_incomplete count", async () => {
     await sql(`UPDATE member SET iban = '' WHERE id = 1`);
     await sql(`UPDATE address SET city = '  ' WHERE id = (SELECT id_billing_address FROM member WHERE id = 2)`);

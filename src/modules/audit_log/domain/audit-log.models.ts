@@ -8,6 +8,11 @@ import { Column, CreateDateColumn, Entity, Index, PrimaryGeneratedColumn } from 
  * is intentionally NOT a foreign key. `id_community` is nullable so events
  * emitted outside a request context (background jobs, system tasks) can still
  * be recorded.
+ *
+ * The table has one more column, `idempotency_key`, left out on purpose: only an
+ * annexe gives one, and TypeORM names every column of an entity in its INSERT,
+ * so mapping it would tie each audit entry to a script the core has no use for
+ * (database_script/2026-12-24_audit_log_idempotency_key.sql).
  */
 @Entity("audit_log")
 @Index("idx_audit_log_community_timestamp", ["id_community", "timestamp"])

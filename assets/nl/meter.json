@@ -21,10 +21,25 @@
     "status_follows_procedure": "De status van deze meter volgt zijn administratieve procedure: hij verandert wanneer de procedure vordert (inwerkingtreding, weigering), niet met de hand"
   },
   "add_meter_data": {
-    "conflict_config_already_existing": "Er bestaan al metergegevens voor deze periode",
+    "conflict_config_already_existing": "Een configuratie van deze meter begint al op {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}. Kies een latere datum; als die configuratie nog moet ingaan, kunt u ze ook wijzigen of verwijderen",
     "meter_not_found": "Meter niet gevonden",
     "member_not_found": "Lid niet gevonden",
     "sharing_operation_not_found": "Deeloperatie niet gevonden"
+  },
+  "future_meter_data": {
+    "not_future": "Deze registratie is al ingegaan: alleen de begindatum kan worden gecorrigeerd",
+    "started_not_in_future": "Deze registratie is al ingegaan: de begindatum mag niet na vandaag liggen",
+    "start_not_after_previous": "De begindatum moet na {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}} liggen, het begin van de vorige registratie",
+    "start_not_before_next": "De begindatum moet vóór {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}} liggen, het begin van de volgende registratie",
+    "end_before_start": "De einddatum mag niet vóór de begindatum, {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, liggen",
+    "end_overlaps_next": "De registratie moet eindigen vóór {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, het begin van de volgende registratie",
+    "only_record": "Dit is de enige registratie van deze meter: ze kan worden gewijzigd, niet verwijderd. Om de meter te verwijderen, verwijdert u de meter zelf"
+  },
+  "complete_meter_data": {
+    "already_filled": "Het veld \"{{field}}\" van deze meter is al ingevuld. Aanvullen vult alleen lege velden in: om een waarde te wijzigen, bewerkt u de meter of registreert u een gedateerde wijziging",
+    "dated_field": "De houder en de deeloperatie worden niet aangevuld: ze veranderen op een datum, via een bijwerking van de metergegevens",
+    "nothing_to_complete": "Er werd geen aan te vullen veld verzonden",
+    "no_reference_record": "Deze meter heeft geen lopende of komende registratie: zijn gedateerde gegevens kunnen niet worden aangevuld"
   },
   "get_meter": {
     "meter_not_found": "Meter niet gevonden"
@@ -33,6 +48,8 @@
     "database_update": "Er is een fout opgetreden bij het bijwerken van de metergegevens in de database"
   },
   "validation": {
+    "power_positive": "Een aangevuld vermogen moet groter zijn dan 0",
+    "power_not_negative": "Een vermogen kan niet negatief zijn",
     "create_meter": {
       "phase_number_min_1": "Het aantal fasen moet minstens 1 zijn",
       "ean_format": "De EAN moet precies 18 cijfers bevatten"

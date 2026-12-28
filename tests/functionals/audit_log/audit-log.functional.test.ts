@@ -1,4 +1,5 @@
 import { describe, expect, it, jest } from "@jest/globals";
+import { readFile } from "node:fs/promises";
 import request from "supertest";
 import type { NextFunction, Request, Response } from "express";
 import type { QueryRunner } from "typeorm";
@@ -194,6 +195,28 @@ describe("(Functional) Audit Log Module", () => {
 
       expect(insertSpy).toHaveBeenCalledTimes(1);
       insertSpy.mockRestore();
+    });
+
+    it("leaves the caller's write committable when the database refuses the audit", async () => {
+      const { AppDataSource } = await import("../../../src/shared/database/database.connector.js");
+      const service = await getAuditService();
+      const qr = AppDataSource.createQueryRunner();
+      await qr.connect();
+      await qr.startTransaction();
+      try {
+        await qr.query("UPDATE community SET name = 'written before the audit' WHERE id = 1");
+        // A real failure of the INSERT (varchar(128)), not one thrown in JavaScript: it aborts the
+        // transaction, and COMMIT would then answer ROLLBACK without an error.
+        await service.log({ action: "x".repeat(200), entity_type: "community", entity_id: "1" }, qr);
+        await qr.query("UPDATE community SET name = name || ', and after' WHERE id = 1");
+        await qr.commitTransaction();
+      } finally {
+        await qr.release();
+      }
+
+      const [{ name }] = (await AppDataSource.query("SELECT name FROM community WHERE id = 1")) as { name: string }[];
+      expect(name).toBe("written before the audit, and after");
+      expect(await countAuditRows()).toBe(0);
     });
 
     it("enlists in the caller's transaction (rollback discards the audit row)", async () => {
@@ -443,6 +466,98 @@ describe("(Functional) Audit Log Module", () => {
         .set("x-community-id", AUTH_COMMUNITY_1)
         .set("x-user-orgs", ORGS_MEMBER);
       expect(response.status).toBe(403);
+    });
+  });
+
+  /** What an annexe relies on to write an entry again without doubling it. */
+  describe("idempotency_key", () => {
+    const INSERT = `INSERT INTO audit_log (id_community, action, source, entity_type, idempotency_key)
+      VALUES (1, 'administrative_document.dossier.updated', 'administrative-document', 'dossier', $1)
+      ON CONFLICT (idempotency_key) WHERE idempotency_key IS NOT NULL DO NOTHING`;
+
+    async function sql<T = { count: number }>(text: string, parameters: unknown[] = []): Promise<T[]> {
+      const { AppDataSource } = await import("../../../src/shared/database/database.connector.js");
+      return AppDataSource.query(text, parameters) as Promise<T[]>;
+    }
+    const count = async (): Promise<number> => (await sql("SELECT count(*)::int AS count FROM audit_log"))[0].count;
+
+    it("lands the same key once; without one, every entry lands", async () => {
+      await sql(INSERT, ["administrative-document:42"]);
+      await sql(INSERT, ["administrative-document:42"]);
+      expect(await count()).toBe(1);
+
+      await sql(INSERT, ["administrative-document:43"]);
+      await sql(INSERT, [null]);
+      await sql(INSERT, [null]);
+      expect(await count()).toBe(4);
+    });
+
+    it("needs SELECT on the key besides INSERT, for a role that has nothing else", async () => {
+      const { AppDataSource } = await import("../../../src/shared/database/database.connector.js");
+      const runner = AppDataSource.createQueryRunner();
+      const asWriter = async (): Promise<void> => {
+        await runner.query("SET LOCAL ROLE audit_writer");
+        await runner.query(INSERT, ["administrative-document:42"]);
+        await runner.query("RESET ROLE");
+      };
+      await runner.connect();
+      await runner.startTransaction(); // rolled back, the role with it
+      try {
+        await runner.query(
+          `CREATE ROLE audit_writer NOLOGIN;
+           GRANT USAGE ON SCHEMA public TO audit_writer;
+           GRANT INSERT ON audit_log TO audit_writer;
+           GRANT USAGE ON SEQUENCE audit_log_id_seq TO audit_writer;`,
+        );
+        await runner.query("SAVEPOINT before_select");
+        await expect(asWriter()).rejects.toThrow(/permission denied for table audit_log/);
+        await runner.query("ROLLBACK TO SAVEPOINT before_select");
+
+        await runner.query("GRANT SELECT (idempotency_key) ON audit_log TO audit_writer");
+        await asWriter();
+        await asWriter();
+        expect(await runner.query("SELECT count(*)::int AS count FROM audit_log")).toEqual([{ count: 1 }]);
+      } finally {
+        await runner.rollbackTransaction();
+        await runner.release();
+      }
+    });
+
+    it("shows on no screen and in no export", async () => {
+      await sql(INSERT, ["administrative-document:42"]);
+      const app = (await import("../../../src/app.js")).default;
+      const read = (path: string): request.Test =>
+        request(app).get(path).set("x-user-id", "auth0|admin").set("x-community-id", AUTH_COMMUNITY_1).set("x-user-orgs", ORGS_ADMIN);
+
+      const list = await read("/audit-logs/");
+      expect(list.status).toBe(200);
+      expect(list.body.data).toHaveLength(1);
+      expect(JSON.stringify(list.body)).not.toMatch(/idempotency|administrative-document:42/);
+      const csv = await read("/audit-logs/export");
+      expect(csv.status).toBe(200);
+      expect(csv.text).toContain("administrative_document.dossier.updated");
+      expect(csv.text).not.toMatch(/idempotency|administrative-document:42/);
+    });
+
+    it("comes to the released table by database_script/2026-12-24_audit_log_idempotency_key.sql, twice without harm", async () => {
+      const shape = (): Promise<unknown[]> =>
+        sql(
+          `SELECT column_name AS name, data_type || coalesce('(' || character_maximum_length || ')', '') || ' ' || is_nullable AS def
+             FROM information_schema.columns WHERE table_name = 'audit_log'
+           UNION ALL SELECT indexname, indexdef FROM pg_indexes WHERE tablename = 'audit_log' ORDER BY 1`,
+        );
+      const expected = await shape();
+      await sql("ALTER TABLE audit_log DROP COLUMN idempotency_key"); // its index goes with it
+      expect(await shape()).not.toEqual(expected);
+      // crm-backend does not need the script: its own entries land without the column.
+      await (await getAuditService()).log({ action: "crm.member.created", entity_type: "member" });
+      expect(await count()).toBe(1);
+
+      const script = await readFile("database_script/2026-12-24_audit_log_idempotency_key.sql", "utf8");
+      await sql(script);
+      expect(await shape()).toEqual(expected);
+      await sql(script);
+      expect(await shape()).toEqual(expected);
     });
   });
 

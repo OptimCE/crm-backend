@@ -1,5 +1,14 @@
 import type { IKeyService } from "../domain/i-key.service.js";
-import { CreateKeyDTO, KeyDTO, KeyPartialDTO, KeyPartialQuery, UpdateKeyDTO } from "../api/key.dtos.js";
+import {
+  CreateKeyDTO,
+  EvaluatedKeyDTO,
+  KeyConformityDTO,
+  KeyDTO,
+  KeyPartialDTO,
+  KeyPartialQuery,
+  KeyRulesDTO,
+  UpdateKeyDTO,
+} from "../api/key.dtos.js";
 import { Pagination } from "../../../shared/dtos/ApiResponses.js";
 import { inject, injectable } from "inversify";
 import type { IKeyRepository } from "../domain/i-key.repository.js";
@@ -17,6 +26,8 @@ import { Column } from "exceljs";
 import { CellValue } from "exceljs";
 import type { IAuditLogService } from "../../audit_log/domain/i-audit-log.service.js";
 import { AUDIT_ACTIONS } from "../../audit_log/domain/audit-log.actions.js";
+import { blockingReasons, evaluateKey, keyRulesOf } from "../conformity/registry.js";
+import type { EvaluableKey } from "../conformity/types.js";
 
 /**
  * Service implementation for managing allocation keys.
@@ -37,9 +48,49 @@ export class KeyService implements IKeyService {
    */
   async getPartialKeyList(query: KeyPartialQuery): Promise<[KeyPartialDTO[], Pagination]> {
     const [values, total] = await this.keyRepository.getPartialKeyList(query);
-    const return_values = values.map((value) => toKeyPartialDTO(value));
+    const regulator = await this.keyRepository.getCommunityRegulator();
+    const return_values = values.map((value) => toKeyPartialDTO(value, evaluateKey(value, regulator)));
     const total_pages = Math.ceil(total / query.limit);
     return [return_values, { page: query.page, limit: query.limit, total: total, total_pages: total_pages }];
+  }
+
+  /**
+   * Evaluates keys against the rules of the community's regulator. Saves nothing.
+   * @param keys - The keys, saved or not.
+   * @returns Their conformity, in the same order.
+   */
+  async evaluateKeys(keys: EvaluatedKeyDTO[]): Promise<KeyConformityDTO[]> {
+    const regulator = await this.keyRepository.getCommunityRegulator();
+    return keys.map((key) => evaluateKey(key, regulator));
+  }
+
+  /**
+   * What the community's regulator allows in a key.
+   */
+  async getKeyRules(): Promise<KeyRulesDTO> {
+    const regulator = await this.keyRepository.getCommunityRegulator();
+    const rules = keyRulesOf(regulator);
+    return {
+      regulator,
+      evaluated: rules !== null,
+      max_iterations: rules?.max_iterations ?? null,
+      key_types: rules?.key_types ?? ["EGALITARIAN", "SPECIFIC", "PRORATA"],
+      reference: rules?.reference ?? null,
+    };
+  }
+
+  /**
+   * Refuses a key that is not valid, whatever the client said of it.
+   * @throws AppError (422) with the key's conformity, every reason included, as details.
+   */
+  private async assertValidKey(key: EvaluableKey, query_runner?: QueryRunner): Promise<void> {
+    const conformity = evaluateKey(key, await this.keyRepository.getCommunityRegulator(query_runner));
+    const reasons = blockingReasons(key, conformity);
+    if (reasons.length === 0) return;
+    logger.warn({ operation: "assertValidKey", reasons: reasons.map((reason) => reason.code) }, "Invalid key refused");
+    // Every reason of an evaluated key; the blocking ones when its regulator has no rules.
+    const details = conformity.status === "NOT_EVALUATED" ? { ...conformity, reasons } : conformity;
+    throw new AppError(KEY_ERRORS.VALIDATION.INVALID_KEY, 422, details);
   }
 
   /**
@@ -54,7 +105,7 @@ export class KeyService implements IKeyService {
       logger.error({ operation: "getKey" }, `No key found with id ${key_id} found`);
       throw new AppError(KEY_ERRORS.GET_KEY.KEY_NOT_FOUND, 400);
     }
-    return toKeyDTO(value);
+    return toKeyDTO(value, evaluateKey(value, await this.keyRepository.getCommunityRegulator()));
   }
   private autoFitColumns(worksheet: ExcelJS.Worksheet): void {
     worksheet.columns.forEach((column: Partial<Column>) => {
@@ -103,7 +154,7 @@ export class KeyService implements IKeyService {
       const worksheet = workbook.addWorksheet("Clef de répartition");
       worksheet.columns = [
         { header: "Iteration n°", key: "number" },
-        { header: "Pourcentage VA", key: "va_percentage" },
+        { header: "Pourcentage d'injection", key: "va_percentage" },
         { header: "Nom", key: "name" },
         { header: "VAP", key: "vp_percentage" },
       ];
@@ -114,6 +165,8 @@ export class KeyService implements IKeyService {
       worksheet.getCell("C1").value = "Consommateur";
       worksheet.getCell("C1").alignment = { vertical: "middle", horizontal: "center" };
       worksheet.mergeCells("C1:D1");
+      // The share people read, as on screen: of the injection still in reserve, not of the whole.
+      const injection = new Map(key.conformity?.iterations.map((iteration) => [iteration.number, iteration.injection_share]));
       key.iterations.forEach((iteration) => {
         iteration.consumers.forEach((consumer) => {
           let vp_percentage_consumer = this.formatShare(consumer.energy_allocated_percentage);
@@ -123,7 +176,7 @@ export class KeyService implements IKeyService {
 
           worksheet.addRow({
             number: iteration.number,
-            va_percentage: this.formatShare(iteration.energy_allocated_percentage),
+            va_percentage: this.formatShare(injection.get(iteration.number) ?? iteration.energy_allocated_percentage),
             name: consumer.name,
             vp_percentage: vp_percentage_consumer,
           });
@@ -182,10 +235,11 @@ export class KeyService implements IKeyService {
    * Creates a new key definition with its iterations and consumers.
    * @param new_key - DTO containing key details.
    * @param query_runner - Database transaction runner.
-   * @throws AppError if database operations fail.
+   * @throws AppError if the key is invalid or database operations fail.
    */
   @Transactional()
   async addKey(new_key: CreateKeyDTO, query_runner?: QueryRunner): Promise<void> {
+    await this.assertValidKey(new_key, query_runner);
     let saved: AllocationKey;
     try {
       saved = await this.keyRepository.createKey(new_key, query_runner);
@@ -222,7 +276,7 @@ export class KeyService implements IKeyService {
    * Replaces old iterations/consumers with new ones.
    * @param updated_key - DTO with updated details.
    * @param query_runner - Database transaction runner.
-   * @throws AppError if key not found or database operations fail.
+   * @throws AppError if key not found, invalid, or database operations fail.
    */
   @Transactional()
   async updateKey(updated_key: UpdateKeyDTO, query_runner?: QueryRunner): Promise<void> {
@@ -231,6 +285,7 @@ export class KeyService implements IKeyService {
       logger.error({ operation: "updateKey" }, "Key not found");
       throw new AppError(KEY_ERRORS.UPDATE_KEY.KEY_NOT_FOUND, 400);
     }
+    await this.assertValidKey(updated_key, query_runner);
     const changed_fields: string[] = [];
     if (existing_key.name !== updated_key.name) changed_fields.push("name");
     if (existing_key.description !== updated_key.description) changed_fields.push("description");

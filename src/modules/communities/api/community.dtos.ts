@@ -550,6 +550,16 @@ export class CommunityDashboardMetersDTO {
   /** Meters whose row in force on `as_of` has `id_sharing_operation IS NULL`. */
   @Expose()
   not_in_sharing_operation!: number;
+
+  /**
+   * Meters that lack a field the regulator filings need (`shared/meter/completeness.ts`, the only
+   * place the rule is written): address, meter number, or on the record in force on `as_of` (before
+   * the meter starts, its first one) the grid operator, the holder, and for a producing meter its
+   * injection status, power and production chain. The same rule gives a meter's `missing_fields`
+   * and the `incomplete` filter of `GET /meters`.
+   */
+  @Expose()
+  incomplete!: number;
 }
 
 export class CommunityDashboardOperationRefDTO {
@@ -602,15 +612,18 @@ export class CommunityDashboardLegalInfoDTO {
  * Single-call readiness aggregate for the manager dashboard, scoped to the
  * active community from the request context — never from a query parameter.
  *
- * **`members.incomplete` rule.** Every column involved is `NOT NULL` in the DDL
- * and the create DTOs are all `@IsNotEmpty`, so "incomplete" can only mean an
- * empty/whitespace string or a missing sub-type row. A member counts when ANY of:
+ * **`members.incomplete` rule** (`shared/member/completeness.ts`, the only place it
+ * is written). None of these fields is required to create a member: a missing one is a
+ * warning on the record. "Missing" is NULL or an empty/whitespace string. The same rule
+ * gives a member's `missing_fields` and the `incomplete` filter of `GET /members`. A
+ * member counts when ANY of:
  *
- * 1. `member.name` or `member.iban` is blank;
+ * 1. `member.name` or `member.iban` is missing;
  * 2. the sub-type row is missing — `member_type = INDIVIDUAL` with no `individual`
  *    row, or `COMPANY` with no `company` row. This is the state that makes
  *    `toMemberDTO` throw "Data inconsistency" on the detail endpoint;
- * 3. `individual.nrn` / `individual.email` blank, or `company.vat_number` blank;
+ * 3. `individual.nrn` / `individual.email` missing, or `company.vat_number` /
+ *    `company.id_manager` missing;
  * 4. the home or billing address is missing, or its street/postcode/city is blank.
  *
  * Deliberately NOT counted: `individual.phone_number` and `individual.id_manager`

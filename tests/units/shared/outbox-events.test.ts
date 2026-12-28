@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@jest/globals";
-import { membershipEvents, type MembershipSnapshot } from "../../../src/modules/meters/shared/membership-events.js";
+import { knownEntryCorrection, membershipEvents, type MembershipSnapshot } from "../../../src/modules/meters/shared/membership-events.js";
 import { memberEvent } from "../../../src/modules/members/shared/member-events.js";
 import { MemberStatus } from "../../../src/modules/members/shared/member.types.js";
 import { CORE_EVENTS, subjectFor } from "../../../src/shared/outbox/core-events.js";
@@ -44,6 +44,36 @@ describe("(Unit) Outbox event derivation", () => {
         [CORE_EVENTS.OPERATION_METER_REMOVED, 4],
         [CORE_EVENTS.OPERATION_METER_ADDED, 9],
       ]);
+    });
+
+    it("an ordinary move is no correction: it carries no correction_id", () => {
+      const events = membershipEvents(1, 4, 9, SNAPSHOT, "configuration");
+      expect(events.map((e) => "correction_id" in e.payload)).toEqual([false, false]);
+      expect(events.map((e) => "correction_last" in e.payload)).toEqual([false, false]);
+      expect(events.map((e) => "already_authorised" in e.payload)).toEqual([false, false]);
+    });
+
+    it("says the GRD already authorises an entry, never the exit from the previous operation", () => {
+      const events = membershipEvents(1, 4, 9, SNAPSHOT, "configuration", true);
+      expect(events.map((e) => e.payload.already_authorised)).toEqual([undefined, true]);
+    });
+
+    it("puts the day of a known entry right with one event, nothing taken back", () => {
+      expect(knownEntryCorrection(1, 4, SNAPSHOT, "2026-11-20", "an-id")).toEqual({
+        id_community: 1,
+        aggregate_type: "operation",
+        aggregate_id: 4,
+        event_type: CORE_EVENTS.OPERATION_METER_ADDED,
+        payload: {
+          ...SNAPSHOT,
+          id_sharing_operation: 4,
+          reason: "configuration",
+          correction_id: "an-id",
+          correction_last: true,
+          already_authorised: true,
+          previous_effective_date: "2026-11-20",
+        },
+      });
     });
   });
 

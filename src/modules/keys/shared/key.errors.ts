@@ -22,22 +22,15 @@ export const KEY_ERRORS = {
   DELETE_KEY: {
     DATABASE_DELETE: new LocalError(40009, "key:delete_key.database_delete"),
   },
+  // 45000, 45001 and 45003 to 45007 were the single errors the regulator's rules replaced.
   VALIDATION: {
-    CREATE_CONSUMER: {
-      ENERGY_ALLOCATED_PERCENTAGE_MIN_MINUS_1: new LocalError(45000, "key:validation.create_consumer.energy_allocated_percentage_min_minus_1"),
-      ENERGY_ALLOCATED_PERCENTAGE_MAX_1: new LocalError(45001, "key:validation.create_consumer.energy_allocated_percentage_max_1"),
-    },
     CREATE_ITERATION: {
       NUMBER_WRONG_MIN_1: new LocalError(45002, "key:validation.create_iteration.number_min_1"),
-      NUMBER_WRONG_MAX_3: new LocalError(45003, "key:validation.create_iteration.number_max_3"),
-      ENERGY_ALLOCATED_PERCENTAGE_MIN_0: new LocalError(45004, "key:validation.create_iteration.energy_allocated_percentage_min_0"),
-      CONSUMER_SUM_1: new LocalError(45005, "key:validation.create_iteration.consumer_sum_1"),
     },
-    CREATE_KEY: {
-      ITERATION_SUM_1: new LocalError(45006, "key:validation.create_key.iteration_sum_1"),
+    EVALUATE_KEYS: {
+      TOO_MANY: new LocalError(45008, "key:validation.evaluate_keys.too_many"),
     },
-    UPDATE_KEY: {
-      ITERATION_SUM_1: new LocalError(45007, "key:validation.update_key.iteration_sum_1"),
-    },
+    /** The answer's `details` hold the key's conformity, with every reason. */
+    INVALID_KEY: new LocalError(45009, "key:validation.invalid_key"),
   },
 };

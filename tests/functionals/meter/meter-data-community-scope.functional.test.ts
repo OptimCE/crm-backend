@@ -218,7 +218,8 @@ describe("(Functional) Meter endpoints cannot reach a meter of another community
 
     await expectWithLog(response, () => {
       expect(response.status).toBe(400);
-      expect(response.body.error_code).toBe(METER_ERRORS.PATCH_METER_DATA.DATABASE_UPDATE.errorCode);
+      // Looked up in the caller's community before anything is written: "not found", as elsewhere.
+      expect(response.body.error_code).toBe(METER_ERRORS.PATCH_METER_DATA.METER_NOT_FOUND.errorCode);
     });
     expect(await foreignMeterRow()).toEqual(FOREIGN_METER);
   });

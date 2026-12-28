@@ -19,10 +19,14 @@ import {
   SharingOperationMetersQuery,
   SharingOperationPartialDTO,
   SharingOperationPartialQuery,
+  MunicipalityDistrictsDTO,
   UpdateSharingOperationDTO,
   UpdateSharingOperationMunicipalitiesDTO,
 } from "../api/sharing_operation.dtos.js";
 import type { IMunicipalityRepository } from "../../municipalities/domain/i-municipality.repository.js";
+import type { IAddressRepository } from "../../../shared/address/i-address.repository.js";
+import type { CreateAddressDTO } from "../../../shared/address/address.dtos.js";
+import { type ResolvedTerritory, resolveTerritory, type TerritoryViolation } from "../shared/territory.js";
 import { Pagination } from "../../../shared/dtos/ApiResponses.js";
 import { SharingOpConsumption, SharingOperation, SharingOperationKey } from "../domain/sharing_operation.models.js";
 import logger from "../../../shared/monitor/logger.js";
@@ -42,12 +46,13 @@ import { Meter, MeterConsumption } from "../../meters/domain/meter.models.js";
 import type { IKeyRepository } from "../../keys/domain/i-key.repository.js";
 import { SHARING_OPERATION_ERRORS } from "../shared/sharing_operation.errors.js";
 import { MEMBER_ERRORS } from "../../members/shared/member.errors.js";
-import { SharingKeyStatus } from "../shared/sharing_operation.types.js";
+import { ProximityBasis, SharingKeyStatus, SharingOperationType } from "../shared/sharing_operation.types.js";
 import { MeterDataStatus } from "../../meters/shared/meter.types.js";
 import { EAN_PATTERN } from "../../meters/shared/ean.js";
 import { isAppErrorLike } from "../../../shared/errors/isAppError.js";
 import { PartialMeterDTO } from "../../meters/api/meter.dtos.js";
 import { toMeterPartialDTO } from "../../meters/shared/to_dto.js";
+import { METER_ERRORS } from "../../meters/shared/meter.errors.js";
 import { KeyPartialQuery } from "../../keys/api/key.dtos.js";
 import { appTodayISO, toCalendarDateString } from "../../../shared/utils/date.utils.js";
 import type { IAuditLogService } from "../../audit_log/domain/i-audit-log.service.js";
@@ -55,6 +60,95 @@ import { AUDIT_ACTIONS } from "../../audit_log/domain/audit-log.actions.js";
 import type { IOutboxWriter } from "../../../shared/outbox/i-outbox.writer.js";
 import { CORE_EVENTS } from "../../../shared/outbox/core-events.js";
 import type { IRegulatoryRepository } from "../../regulatory/domain/i-regulatory.repository.js";
+import { LocalError } from "../../../shared/errors/errors.js";
+import { type ConsumptionSource, openConsumptionFile } from "../shared/consumption-files/detect.js";
+import { normaliseConsumptionFiles, toCanonicalCsv } from "../shared/consumption-files/normalize.js";
+import {
+  ConsumptionFileError,
+  type ConsumptionFileErrorReason,
+  type OresFileKind,
+  parseOresTable,
+  type TableRow,
+} from "../shared/consumption-files/ores.js";
+import { parseResaTimestamp, readResaSheet, readResaValue, RESA_SHEETS, type ResaColumn } from "../shared/consumption-files/resa.js";
+
+/** What a consumption file parses into, before anything is written. */
+interface ParsedConsumptions {
+  consumptionsToSave: Partial<SharingOpConsumption>[];
+  meterConsumptionsToSave: (Partial<MeterConsumption> & { ean: string })[];
+}
+
+/** Why the import refuses a file. The rest of the reasons only exist when files are normalised. */
+const IMPORT_REFUSALS: Partial<Record<ConsumptionFileErrorReason, LocalError>> = {
+  unknown_format: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.UNKNOWN_FILE_FORMAT,
+  missing_columns: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.MISSING_COLUMNS,
+  ean_not_text: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.EAN_CELL_NOT_TEXT,
+  invalid_timestamp: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.INVALID_TIMESTAMP,
+  invalid_number: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.INVALID_NUMBER,
+  duplicate_row: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.DUPLICATE_ROW,
+  inconsistent_values: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.INCONSISTENT_VALUES,
+  decimal_unrecoverable: SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.DECIMAL_UNRECOVERABLE,
+};
+
+/**
+ * A file the import refuses, as the 400 that tells the user where to look: the
+ * line in `value` and the column in `field` (`missing_columns` lists the missing
+ * headers in `value`). The messages interpolate both.
+ */
+function importRefusal(error: ConsumptionFileError): AppError {
+  const base = IMPORT_REFUSALS[error.reason] ?? SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.UNKNOWN_FILE_FORMAT;
+  return new AppError(new LocalError(base.errorCode, base.message, error.column, error.line ?? error.column), 400);
+}
+
+const NORMALISATION_REFUSALS: Record<ConsumptionFileErrorReason, LocalError> = {
+  unknown_format: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.UNKNOWN_FILE_FORMAT,
+  missing_columns: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.MISSING_COLUMNS,
+  ean_not_text: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.EAN_CELL_NOT_TEXT,
+  invalid_timestamp: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.INVALID_TIMESTAMP,
+  invalid_number: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.INVALID_NUMBER,
+  ambiguous_number: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.AMBIGUOUS_NUMBER,
+  duplicate_row: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.DUPLICATE_ROW,
+  inconsistent_values: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.INCONSISTENT_VALUES,
+  decimal_unrecoverable: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.DECIMAL_UNRECOVERABLE,
+  different_periods: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.DIFFERENT_PERIODS,
+  duplicate_series: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.DUPLICATE_SERIES,
+  no_usable_series: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.NO_USABLE_SERIES,
+  wrong_step: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.WRONG_STEP,
+  too_many_missing: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.TOO_MANY_MISSING,
+  too_many_cells: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.TOO_MANY_CELLS,
+  workbook_too_large: SHARING_OPERATION_ERRORS.NORMALIZE_CONSUMPTIONS.WORKBOOK_TOO_LARGE,
+};
+
+/** Refusals whose message is about the file itself: it is named even when it is the only one. */
+const ABOUT_THE_FILE: ReadonlySet<ConsumptionFileErrorReason> = new Set(["unknown_format", "ean_not_text", "no_usable_series", "workbook_too_large"]);
+
+/**
+ * Files that cannot be normalised, as a 400. `field` is the column and `value`
+ * the rest of what the message says (a line, the missing headers, a number of
+ * minutes), with the name of the file after it when there are several.
+ */
+function normalisationRefusal(error: ConsumptionFileError, fileCount: number): AppError {
+  const base = NORMALISATION_REFUSALS[error.reason];
+  const subject = error.line ?? error.detail ?? error.column;
+  const value = ABOUT_THE_FILE.has(error.reason) ? error.file : error.file && fileCount > 1 ? `${subject} (${error.file})` : subject;
+  return new AppError(new LocalError(base.errorCode, base.message, error.column, value), 400);
+}
+
+/** Opens an uploaded consumption file. A workbook SheetJS cannot read is no consumption file. */
+function openUploadedFile(file: Express.Multer.File): ConsumptionSource {
+  try {
+    return openConsumptionFile(file.buffer);
+  } catch (err) {
+    logger.warn({ operation: "openUploadedFile", error: err }, "Consumption file cannot be read");
+    throw new AppError(SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.UNKNOWN_FILE_FORMAT, 400);
+  }
+}
+
+/** A file's name, for an error message: multer reads the UTF-8 that browsers send as latin1. */
+function uploadedFileName(file: Express.Multer.File): string {
+  const name = Buffer.from(file.originalname, "latin1").toString("utf8");
+  return name.includes("\ufffd") ? file.originalname : name;
+}
 
 @injectable()
 export class SharingOperationService implements ISharingOperationService {
@@ -67,7 +161,71 @@ export class SharingOperationService implements ISharingOperationService {
     @inject("AuditLogService") private auditLogService: IAuditLogService,
     @inject("OutboxWriter") private readonly outbox: IOutboxWriter,
     @inject("RegulatoryRepository") private readonly regulatoryRepository: IRegulatoryRepository,
+    @inject("AddressRepository") private readonly addressRepository: IAddressRepository,
   ) {}
+
+  /**
+   * Applies the territory rule (`shared/territory.ts`) to the state an operation will have,
+   * and turns a violation into the matching 400.
+   */
+  private resolveTerritoryOrThrow(
+    operation: string,
+    input: {
+      type: SharingOperationType;
+      nis_codes: readonly number[];
+      proximity_basis: ProximityBasis | null;
+      districts: ReadonlyMap<number, readonly string[]>;
+      has_building_address: boolean;
+    },
+  ): ResolvedTerritory {
+    const result = resolveTerritory(input);
+    if (result.ok) return result.territory;
+    const errors: Record<TerritoryViolation, AppError> = {
+      building_single_municipality: new AppError(SHARING_OPERATION_ERRORS.TERRITORY.BUILDING_SINGLE_MUNICIPALITY, 400),
+      proximity_basis_required: new AppError(SHARING_OPERATION_ERRORS.TERRITORY.PROXIMITY_BASIS_REQUIRED, 400),
+      districts_unknown_municipality: new AppError(SHARING_OPERATION_ERRORS.TERRITORY.DISTRICTS_UNKNOWN_MUNICIPALITY, 400),
+    };
+    logger.warn(
+      { operation, type: input.type, nis_codes: input.nis_codes, violation: result.violation },
+      "Territory does not fit the operation type",
+    );
+    throw errors[result.violation];
+  }
+
+  /** The neighbourhoods a request sends, keyed by commune. */
+  private static districtsFromDto(sent: MunicipalityDistrictsDTO[]): Map<number, string[]> {
+    const map = new Map<number, string[]>();
+    for (const entry of sent) {
+      map.set(entry.nis_code, [...(map.get(entry.nis_code) ?? []), ...entry.districts]);
+    }
+    return map;
+  }
+
+  /** Whether an operation has a building address stored. */
+  private static hasBuildingAddress(operation: SharingOperation): boolean {
+    return typeof operation.id_building_address === "number";
+  }
+
+  /** The neighbourhoods an operation already has, keyed by commune. */
+  private static districtsOf(operation: SharingOperation): Map<number, string[]> {
+    return new Map((operation.municipalities ?? []).map((link) => [link.nis_code, link.districts ?? []]));
+  }
+
+  /**
+   * The building address to store: a new or existing address row when one is sent and the
+   * type keeps it, `null` when the type drops it, `undefined` to leave the stored one alone.
+   */
+  private async buildingAddressId(
+    sent: CreateAddressDTO | null | undefined,
+    territory: ResolvedTerritory,
+    query_runner?: QueryRunner,
+  ): Promise<number | null | undefined> {
+    if (!territory.keep_building_address) return null;
+    if (sent === undefined) return undefined;
+    if (sent === null) return null;
+    const address = await this.addressRepository.addAddress(sent, query_runner);
+    return address.id;
+  }
 
   /**
    * Validates the requested NIS codes against the municipality reference table.
@@ -85,12 +243,17 @@ export class SharingOperationService implements ISharingOperationService {
   }
 
   /**
-   * Uploads and processes consumption data from an Excel file.
-   * Parses the file, validates EANs against authorized meters, aggregates data globally and per meter,
-   * and saves it to the database.
+   * Imports a DSO's consumption file into a sharing operation: RESA's workbook,
+   * or either of the two files ORES sends every month (consumption, production),
+   * as CSV or as a workbook. The format is recognised by the content
+   * (`shared/consumption-files/detect.ts`), never by the file's name.
+   *
+   * Only the operation's meters are imported. Readings are upserted per meter and
+   * as operation-wide totals; an ORES file writes only its own side of them (see
+   * `parseOresFile`). Nothing is written when the file is refused.
    * @param dto - DTO containing the file and sharing operation ID.
    * @param query_runner - Optional query runner for transaction.
-   * @throws AppError if file parsing fails, validation fails, or database error occurs.
+   * @throws AppError if the file is not recognised or is refused, or if a database error occurs.
    */
   @Transactional()
   async addConsumptionDataToSharing(dto: AddConsumptionDataDTO, query_runner?: QueryRunner): Promise<void> {
@@ -100,16 +263,10 @@ export class SharingOperationService implements ISharingOperationService {
       throw new AppError(SHARING_OPERATION_ERRORS.GET_SHARING_OPERATION.SHARING_OPERATION_NOT_FOUND, 400);
     }
 
-    // 1. Parse the Excel File
-    // Only the three sheets read below, and without the formatted text (`.w`)
-    // of every cell: nothing here reads it (`sheet_to_json` returns raw `.v`
-    // values, `readEanRow` reads `.v`/`.t`), and formatting ~50,000 cells cost
-    // a quarter to a third of the parse time of a one-month file.
-    const buffer = dto.file.buffer;
-    const sheetNames = ["Brut Rep", "Partagé Rep", "Net Rep"];
-    const workbook = xlsx.read(buffer, { type: "buffer", sheets: sheetNames, cellText: false, cellHTML: false });
+    // 1. Open the file.
+    const source = openUploadedFile(dto.file);
 
-    // 1.5 Get Authorized EANs for this Sharing Operation
+    // 2. Get Authorized EANs for this Sharing Operation
     // We fetch the list of EANs that have a MeterData entry linked to this Sharing Operation (Active or Historic)
     // This ensures we only aggregate/save data for meters that are actually part of the operation.
     const authorizedEansSet = await this.sharing_operationRepository.getAuthorizedEans(dto.id_sharing_operation, query_runner);
@@ -117,6 +274,70 @@ export class SharingOperationService implements ISharingOperationService {
       logger.error({ operation: "addConsumptionDataToSharing" }, "No meter authorized to be added");
       throw new AppError(SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.NO_METER_AUTHORIZED, 400);
     }
+
+    // 3. Parse
+    let parsed: ParsedConsumptions & { format: string };
+    try {
+      parsed =
+        source.type === "resa"
+          ? { format: "resa", ...this.parseResaWorkbook(source.workbook, authorizedEansSet, dto.id_sharing_operation) }
+          : this.parseOresFile(source.rows, authorizedEansSet, dto.id_sharing_operation);
+    } catch (err) {
+      if (!(err instanceof ConsumptionFileError)) throw err;
+      logger.warn(
+        {
+          operation: "addConsumptionDataToSharing",
+          id_sharing_operation: dto.id_sharing_operation,
+          reason: err.reason,
+          line: err.line,
+          column: err.column,
+        },
+        "Consumption file refused",
+      );
+      throw importRefusal(err);
+    }
+    const { format, consumptionsToSave, meterConsumptionsToSave } = parsed;
+
+    if (consumptionsToSave.length === 0) {
+      logger.warn({ operation: "addConsumptionData", format }, "No consumption data found in file");
+      return;
+    }
+
+    // 4. Save to Repository
+    // Both writes are upserts taken under the community's consumption-import
+    // lock (`lockConsumptionImport`): an upload that overlaps a running one, e.g.
+    // a retry after a gateway timeout, waits for it and then updates its rows.
+    try {
+      // Save global aggregation
+      await this.sharing_operationRepository.addConsumptions(dto.id_sharing_operation, consumptionsToSave, query_runner);
+
+      // Save meter-specific consumption if any
+      if (meterConsumptionsToSave.length > 0) {
+        await this.meterRepository.addMeterConsumptions(dto.id_sharing_operation, meterConsumptionsToSave, query_runner);
+      }
+      await this.auditLogService.log(
+        {
+          action: AUDIT_ACTIONS.SHARING_OP_CONSUMPTION_UPLOADED,
+          entity_type: "sharing_op_consumption",
+          entity_id: dto.id_sharing_operation.toString(),
+          payload: { id_sharing_operation: dto.id_sharing_operation, format },
+        },
+        query_runner,
+      );
+    } catch (err) {
+      logger.error({ operation: "addConsumptionData", error: err }, "Failed to save consumption data");
+      throw new AppError(SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.DATABASE_ADD, 400);
+    }
+  }
+
+  /**
+   * RESA's workbook: one column per EAN on each of the sheets « Brut Rep »
+   * (gross), « Partagé Rep » (shared) and « Net Rep » (net), a « Prélèvement »
+   * column for what a meter draws and an « Injection » one for what it injects.
+   * Every reading column of a meter is set.
+   */
+  private parseResaWorkbook(workbook: xlsx.WorkBook, authorizedEansSet: Set<string>, id_sharing_operation: number): ParsedConsumptions {
+    const sheetNames = RESA_SHEETS;
     // Every data column we could NOT import, with the reason. Collected across
     // all three sheets and reported: an EAN column that is silently dropped is
     // a whole meter's month of consumption vanishing behind a 200.
@@ -169,35 +390,27 @@ export class SharingOperationService implements ISharingOperationService {
       const sheet = workbook.Sheets[sheetName];
       if (!sheet) continue; // Skip if sheet missing
 
-      const rows = xlsx.utils.sheet_to_json(sheet, { header: 1 }) as unknown[][];
-      if (rows.length < 2) continue;
+      const table = readResaSheet(sheet);
+      if (!table) continue;
 
-      const headers: string[] = rows[0] as string[];
-      const eanCells = this.readEanRow(sheet);
+      // Keep the operation's own meters
+      const columnMap: (ResaColumn & { ean: string })[] = [];
+      for (const column of table.columns) {
+        const { header, ean, numericEan } = column;
+        if (ean && authorizedEansSet.has(ean)) {
+          columnMap.push({ ...column, ean });
+          continue;
+        }
 
-      // Map columns to EANs and Types
-      const columnMap = headers
-        .map((header, index) => {
-          const type = header.includes("Prélèvement") ? "consumption" : header.includes("Injection") ? "injection" : null;
-          if (!type) return null; // not a data column at all — nothing to report
-
-          const cell = eanCells[index] ?? { text: null, numeric: false };
-          const ean = cell.text;
-          if (ean && authorizedEansSet.has(ean)) {
-            return { index, ean, type };
-          }
-
-          // Four distinct problems with four different fixes, so they are told
-          // apart rather than all becoming "column missing".
-          droppedColumns.push({
-            sheet: sheetName,
-            header,
-            ean,
-            reason: !ean ? "missing_ean" : cell.numeric ? "numeric_ean_cell" : EAN_PATTERN.test(ean) ? "unauthorized_ean" : "malformed_ean",
-          });
-          return null;
-        })
-        .filter((item): item is { index: number; ean: string; type: string } => item !== null);
+        // Four distinct problems with four different fixes, so they are told
+        // apart rather than all becoming "column missing".
+        droppedColumns.push({
+          sheet: sheetName,
+          header,
+          ean,
+          reason: !ean ? "missing_ean" : numericEan ? "numeric_ean_cell" : EAN_PATTERN.test(ean) ? "unauthorized_ean" : "malformed_ean",
+        });
+      }
 
       const sheetData: {
         timestamp: string;
@@ -207,20 +420,17 @@ export class SharingOperationService implements ISharingOperationService {
         value: number;
       }[] = [];
 
-      // Skip headers (start at index 4 based on legacy code)
-      for (let i = 4; i < rows.length; i++) {
-        const row = rows[i];
-        const rawTimestamp = row[0] as string | number | null;
-        if (!rawTimestamp) continue;
-
-        const timestamp = this.parseExcelDate(rawTimestamp);
+      for (const row of table.rows) {
+        const timestamp = parseResaTimestamp(row.cells[0]);
+        if (!timestamp) {
+          logger.error({ operation: "parseExcelData" }, "Invalid date format in Excel");
+          throw new AppError(SHARING_OPERATION_ERRORS.PARSE_EXCEL_DATA.INVALID_DATE_FORMAT, 400);
+        }
         const isoTimestamp = timestamp.toISOString();
 
         for (const col of columnMap) {
-          const value = row[col.index] as string | number | null;
-          if (value === null || value === undefined) continue;
-          const numValue = typeof value === "number" ? value : parseFloat(String(value));
-          if (isNaN(numValue)) continue;
+          const numValue = readResaValue(row, col);
+          if (numValue === null) continue;
 
           sheetData.push({
             timestamp: isoTimestamp,
@@ -315,7 +525,7 @@ export class SharingOperationService implements ISharingOperationService {
     const numericEanColumns = droppedColumns.filter((column) => column.reason === "numeric_ean_cell");
     if (numericEanColumns.length > 0) {
       logger.error(
-        { operation: "addConsumptionDataToSharing", id_sharing_operation: dto.id_sharing_operation, numericEanColumns },
+        { operation: "addConsumptionDataToSharing", id_sharing_operation: id_sharing_operation, numericEanColumns },
         "EAN row is stored as numbers; 18-digit EANs have already lost precision in the file",
       );
       throw new AppError(SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.EAN_CELL_NOT_TEXT, 400);
@@ -326,7 +536,7 @@ export class SharingOperationService implements ISharingOperationService {
     // legitimate import.
     if (droppedColumns.length > 0) {
       logger.warn(
-        { operation: "addConsumptionDataToSharing", id_sharing_operation: dto.id_sharing_operation, droppedColumns },
+        { operation: "addConsumptionDataToSharing", id_sharing_operation: id_sharing_operation, droppedColumns },
         "Consumption columns dropped",
       );
     }
@@ -348,106 +558,103 @@ export class SharingOperationService implements ISharingOperationService {
       }
     }
 
-    if (consumptionsToSave.length === 0) {
-      logger.warn({ operation: "addConsumptionData" }, "No consumption data found in file");
-      return;
-    }
+    return { consumptionsToSave, meterConsumptionsToSave };
+  }
 
-    // 4. Save to Repository
-    // Both writes are upserts taken under the community's consumption-import
-    // lock (`lockConsumptionImport`): an upload that overlaps a running one, e.g.
-    // a retry after a gateway timeout, waits for it and then updates its rows.
-    try {
-      // Save global aggregation
-      await this.sharing_operationRepository.addConsumptions(dto.id_sharing_operation, consumptionsToSave, query_runner);
+  /**
+   * One of ORES's two monthly files (`shared/consumption-files/ores.ts`). The
+   * consumption file fills gross / net / shared, the production file inj_gross /
+   * inj_net / inj_shared, and each leaves the other side undefined: the upsert
+   * then keeps what the other file stored on the same rows, whatever the order
+   * in which the two are uploaded.
+   */
+  private parseOresFile(
+    rows: Iterable<TableRow>,
+    authorizedEans: Set<string>,
+    id_sharing_operation: number,
+  ): ParsedConsumptions & { format: OresFileKind } {
+    const result = parseOresTable(rows, { authorizedEans });
 
-      // Save meter-specific consumption if any
-      if (meterConsumptionsToSave.length > 0) {
-        await this.meterRepository.addMeterConsumptions(dto.id_sharing_operation, meterConsumptionsToSave, query_runner);
-      }
-      await this.auditLogService.log(
-        {
-          action: AUDIT_ACTIONS.SHARING_OP_CONSUMPTION_UPLOADED,
-          entity_type: "sharing_op_consumption",
-          entity_id: dto.id_sharing_operation.toString(),
-          payload: { id_sharing_operation: dto.id_sharing_operation },
-        },
-        query_runner,
+    if (result.unknownEans.size > 0) {
+      logger.warn(
+        { operation: "addConsumptionDataToSharing", id_sharing_operation, format: result.kind, unknownEans: [...result.unknownEans] },
+        "Rows of EANs outside the operation skipped",
       );
-    } catch (err) {
-      logger.error({ operation: "addConsumptionData", error: err }, "Failed to save consumption data");
-      throw new AppError(SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.DATABASE_ADD, 400);
     }
-  }
+    // Not one EAN of the file in the operation: most likely another operation's
+    // file. Say so, rather than answer 200 for an import of nothing.
+    if (result.readings.length === 0 && result.unknownEans.size > 0) {
+      throw new AppError(SHARING_OPERATION_ERRORS.ADD_CONSUMPTION_DATA.NO_METER_AUTHORIZED, 400);
+    }
+    logger.info(
+      {
+        operation: "addConsumptionDataToSharing",
+        id_sharing_operation,
+        format: result.kind,
+        readings: result.readings.length,
+        restoredCells: result.restoredCells,
+      },
+      "ORES file parsed",
+    );
 
-  /**
-   * Helper to parse Excel dates (which can be strings or numbers).
-   * @param date - Date value from Excel (number or string).
-   * @returns Parsed Date object.
-   * @throws AppError if date format is invalid.
-   */
-  /**
-   * Read the EAN header row (sheet row 2) from the CELLS, keeping their type.
-   *
-   * NOT from `sheet_to_json`, and this is the whole point. SheetJS returns a
-   * numeric cell as a JS number, and an 18-digit EAN is far past
-   * Number.MAX_SAFE_INTEGER: `541448200000000001` arrives as
-   * `541448200000000000`. That matched no authorized EAN, so the column was
-   * dropped in silence and a whole meter's month of consumption disappeared
-   * from an upload that still returned 200.
-   *
-   * There is no lossless recovery. `.w` is derived from the already-rounded
-   * `.v` and renders General-formatted big numbers as "5.41448E+17", so
-   * `raw: false` is worse, not better — and it would also stringify column A,
-   * which `parseExcelDate` needs as a numeric serial. The digits are gone
-   * inside the file. So the type is carried out of here and the caller rejects
-   * the workbook instead of guessing.
-   *
-   * Indices are relative to the sheet range's first column, matching
-   * `sheet_to_json`'s own `hdr[C] = C - r.s.c`, so they line up with
-   * `headers[index]` even when the range does not start at A1.
-   */
-  private readEanRow(sheet: xlsx.WorkSheet): { text: string | null; numeric: boolean }[] {
-    const ref = sheet["!ref"] as string | undefined;
-    if (!ref) return [];
-
-    const range = xlsx.utils.decode_range(ref);
-    const row = range.s.r + 1;
-    const cells: { text: string | null; numeric: boolean }[] = [];
-
-    for (let column = range.s.c; column <= range.e.c; column++) {
-      const cell = sheet[xlsx.utils.encode_cell({ r: row, c: column })] as xlsx.CellObject | undefined;
-      if (!cell || cell.v === undefined || cell.v === null) {
-        cells.push({ text: null, numeric: false });
-      } else if (cell.t === "n" && typeof cell.v === "number") {
-        // Already wrong in the file; rendered without an exponent only so the
-        // error message names something the operator can recognise.
-        cells.push({ text: Number.isFinite(cell.v) ? cell.v.toFixed(0) : null, numeric: true });
-      } else {
-        const text = String(cell.v).trim();
-        cells.push({ text: text || null, numeric: false });
+    const columns = result.kind === "ores_consumption" ? (["gross", "net", "shared"] as const) : (["inj_gross", "inj_net", "inj_shared"] as const);
+    const totals = new Map<number, Partial<SharingOpConsumption>>();
+    const meterConsumptionsToSave: (Partial<MeterConsumption> & { ean: string })[] = [];
+    for (const reading of result.readings) {
+      const time = reading.timestamp.getTime();
+      let total = totals.get(time);
+      if (!total) {
+        total = { timestamp: reading.timestamp };
+        for (const column of columns) total[column] = 0;
+        totals.set(time, total);
       }
+      const meterReading: Partial<MeterConsumption> & { ean: string } = { ean: reading.ean, timestamp: reading.timestamp };
+      for (const column of columns) {
+        const value = reading[column] ?? 0;
+        total[column] = (total[column] ?? 0) + value;
+        meterReading[column] = value;
+      }
+      meterConsumptionsToSave.push(meterReading);
     }
 
-    return cells;
+    return { format: result.kind, consumptionsToSave: [...totals.values()], meterConsumptionsToSave };
   }
 
-  private parseExcelDate(date: string | number): Date {
-    if (typeof date === "number") {
-      // Excel dates are days since 1900-01-01. JS is ms since 1970.
-      // approx conversion: (value - 25569) * 86400 * 1000
-      // Or use xlsx helper:
-      const parsed = xlsx.SSF.parse_date_code(date);
-      return new Date(parsed.y, parsed.m - 1, parsed.d, parsed.H, parsed.M, parsed.S);
+  /**
+   * Turns one to three consumption files into the canonical CSV that the key
+   * simulation and generation services read (`shared/consumption-files/normalize.ts`).
+   * Stateless: no sharing operation, every EAN of the files, and nothing is written.
+   * @param files - One to three uploaded files.
+   * @returns The CSV.
+   * @throws AppError if a file is refused, or if the files do not go together.
+   */
+  normalizeConsumptionFiles(files: Express.Multer.File[]): string {
+    try {
+      const table = normaliseConsumptionFiles(files.map((file) => ({ name: uploadedFileName(file), content: file.buffer })));
+      logger.info(
+        {
+          operation: "normalizeConsumptionFiles",
+          files: files.length,
+          format: table.format,
+          series: table.series.length,
+          rows: table.rowCount,
+          restoredCells: table.restoredCells,
+          filledCells: table.filledCells,
+          columnsWithoutEan: table.columnsWithoutEan,
+        },
+        "Consumption files normalised",
+      );
+      return toCanonicalCsv(table);
+    } catch (err) {
+      if (!(err instanceof ConsumptionFileError)) throw err;
+      logger.warn(
+        { operation: "normalizeConsumptionFiles", reason: err.reason, file: err.file, line: err.line, column: err.column, detail: err.detail },
+        "Consumption files cannot be normalised",
+      );
+      throw normalisationRefusal(err, files.length);
     }
-    // Try parsing string directly
-    const parsedDate = new Date(date);
-    if (isNaN(parsedDate.getTime())) {
-      logger.error({ operation: "parseExcelData" }, "Invalid date format in Excel");
-      throw new AppError(SHARING_OPERATION_ERRORS.PARSE_EXCEL_DATA.INVALID_DATE_FORMAT, 400);
-    }
-    return parsedDate;
   }
+
   /**
    * Adds an allocation key to a sharing operation, setting it to a pending/waiting status.
    * Validates both the sharing operation and the key exist.
@@ -495,13 +702,19 @@ export class SharingOperationService implements ISharingOperationService {
 
   /**
    * Adds a list of meters to a sharing operation.
-   * Validates that meters participate in the community and adds them with 'WAITING_GRD' status.
+   * Validates that meters participate in the community and adds them with 'WAITING_GRD' status, or
+   * 'ACTIVE' when the GRD already authorises them since that date (`already_authorised`).
    * @param new_meters_to_operation - DTO with meter EANs and sharing ID.
    * @param query_runner - Optional query runner.
    */
   @Transactional()
   async addMeterToSharing(new_meters_to_operation: AddMeterToSharingOperationDTO, query_runner?: QueryRunner): Promise<void> {
-    const { id_sharing, date, ean_list } = new_meters_to_operation;
+    const { id_sharing, date, ean_list, already_authorised = false } = new_meters_to_operation;
+    if (already_authorised && date > appTodayISO()) {
+      logger.warn({ operation: "addMeterToSharing", id_sharing, date }, "Meters declared already authorised on a date to come");
+      throw new AppError(SHARING_OPERATION_ERRORS.ADD_METER_TO_SHARING.AUTHORISED_NOT_YET, 400);
+    }
+    const status = already_authorised ? MeterDataStatus.ACTIVE : MeterDataStatus.WAITING_GRD;
 
     // 1. Security Check: Sharing Operation
     // Verify the sharing operation exists and belongs to the user's community.
@@ -522,21 +735,25 @@ export class SharingOperationService implements ISharingOperationService {
 
     try {
       for (const ean of ean_list) {
+        if (already_authorised) {
+          await this.assertNotAwaitingProcedure(ean, id_sharing, query_runner);
+        }
         await this.meterRepository.addMeterData(
           ean,
           {
             sharing_operation: { id: id_sharing } as SharingOperation,
             start_date: date,
-            status: MeterDataStatus.WAITING_GRD,
+            status,
           },
           query_runner,
+          already_authorised,
         );
       }
       await this.auditLogService.log(
         {
           action: AUDIT_ACTIONS.METER_DATA_CREATED,
           entity_type: "meter_data",
-          payload: { id_sharing, ean_list, start_date: date, status: "WAITING_GRD" },
+          payload: { id_sharing, ean_list, start_date: date, status: MeterDataStatus[status], already_authorised },
         },
         query_runner,
       );
@@ -550,9 +767,22 @@ export class SharingOperationService implements ISharingOperationService {
   }
 
   /**
+   * A meter already in the operation whose procedure is under way takes its status from it, so it
+   * cannot be declared authorised by adding it again (same rule as `patchMeterStatus`).
+   */
+  private async assertNotAwaitingProcedure(ean: string, id_sharing: number, query_runner?: QueryRunner): Promise<void> {
+    const latest = await this.meterRepository.getLastMeterData(ean, query_runner);
+    if (latest?.sharing_operation?.id === id_sharing && (await this.regulatoryRepository.drivesMeter(id_sharing, ean, query_runner))) {
+      logger.warn({ operation: "addMeterToSharing", ean, id_sharing }, "The meter's status follows its administrative procedure");
+      throw new AppError(SHARING_OPERATION_ERRORS.PATCH_METER_STATUS.STATUS_FOLLOWS_PROCEDURE, 409);
+    }
+  }
+
+  /**
    * Creates a new sharing operation entity. Municipalities are optional; the
    * operation is created private. Setting it public later requires at least
-   * one municipality (enforced by `patchVisibility`).
+   * one municipality (enforced by `patchVisibility`). The territory must fit the
+   * type (`shared/territory.ts`).
    * @param new_sharing_operations - DTO with details for the new operation.
    * @param query_runner - Optional query runner.
    */
@@ -566,9 +796,23 @@ export class SharingOperationService implements ISharingOperationService {
         query_runner,
       );
     }
+    const territory = this.resolveTerritoryOrThrow("createSharingOperation", {
+      type: new_sharing_operations.type,
+      nis_codes,
+      proximity_basis: new_sharing_operations.proximity_basis ?? null,
+      districts: SharingOperationService.districtsFromDto(new_sharing_operations.municipality_districts ?? []),
+      has_building_address: !!new_sharing_operations.building_address,
+    });
     try {
+      const id_building_address = await this.buildingAddressId(new_sharing_operations.building_address, territory, query_runner);
       const created = await this.sharing_operationRepository.createSharingOperation(
-        { ...new_sharing_operations, municipality_nis_codes: nis_codes },
+        {
+          name: new_sharing_operations.name,
+          type: new_sharing_operations.type,
+          proximity_basis: territory.proximity_basis,
+          id_building_address: id_building_address ?? null,
+          municipalities: territory.municipalities,
+        },
         query_runner,
       );
       await this.auditLogService.log(
@@ -576,7 +820,13 @@ export class SharingOperationService implements ISharingOperationService {
           action: AUDIT_ACTIONS.SHARING_OPERATION_CREATED,
           entity_type: "sharing_operation",
           entity_id: created.id.toString(),
-          payload: { name: new_sharing_operations.name, type: new_sharing_operations.type, municipality_nis_codes: nis_codes },
+          payload: {
+            name: new_sharing_operations.name,
+            type: new_sharing_operations.type,
+            municipality_nis_codes: territory.municipalities.map((m) => m.nis_code),
+            proximity_basis: territory.proximity_basis,
+            has_building_address: typeof id_building_address === "number",
+          },
         },
         query_runner,
       );
@@ -600,10 +850,12 @@ export class SharingOperationService implements ISharingOperationService {
   }
 
   /**
-   * Replaces the full set of municipalities linked to a sharing operation.
+   * Replaces the full set of municipalities linked to a sharing operation, with
+   * their neighbourhoods and, for a CER, the ground for covering several.
    * The operation must belong to the caller's community. Clearing the list is
    * allowed only if the operation is currently private — a public operation
-   * must always cover at least one municipality.
+   * must always cover at least one municipality. The result must fit the
+   * operation's type (`shared/territory.ts`).
    */
   @Transactional()
   async updateMunicipalities(dto: UpdateSharingOperationMunicipalitiesDTO, query_runner?: QueryRunner): Promise<void> {
@@ -626,14 +878,36 @@ export class SharingOperationService implements ISharingOperationService {
         query_runner,
       );
     }
+    const territory = this.resolveTerritoryOrThrow("updateMunicipalities", {
+      type: sharingOp.type,
+      nis_codes: dto.municipality_nis_codes,
+      proximity_basis: dto.proximity_basis !== undefined ? dto.proximity_basis : (sharingOp.proximity_basis ?? null),
+      districts:
+        dto.municipality_districts !== undefined
+          ? SharingOperationService.districtsFromDto(dto.municipality_districts)
+          : SharingOperationService.districtsOf(sharingOp),
+      has_building_address: SharingOperationService.hasBuildingAddress(sharingOp),
+    });
     try {
-      await this.sharing_operationRepository.replaceMunicipalities(dto.id_sharing, dto.municipality_nis_codes, query_runner);
+      await this.sharing_operationRepository.replaceMunicipalities(dto.id_sharing, territory.municipalities, query_runner);
+      await this.sharing_operationRepository.updateSharingOperationFields(
+        dto.id_sharing,
+        { proximity_basis: territory.proximity_basis },
+        query_runner,
+      );
+      const changed_fields = ["municipality_nis_codes"];
+      if (dto.municipality_districts !== undefined) changed_fields.push("municipality_districts");
+      if (dto.proximity_basis !== undefined) changed_fields.push("proximity_basis");
       await this.auditLogService.log(
         {
           action: AUDIT_ACTIONS.SHARING_OPERATION_UPDATED,
           entity_type: "sharing_operation",
           entity_id: dto.id_sharing.toString(),
-          payload: { changed_fields: ["municipality_nis_codes"], municipality_nis_codes: dto.municipality_nis_codes },
+          payload: {
+            changed_fields,
+            municipality_nis_codes: territory.municipalities.map((m) => m.nis_code),
+            proximity_basis: territory.proximity_basis,
+          },
         },
         query_runner,
       );
@@ -646,12 +920,23 @@ export class SharingOperationService implements ISharingOperationService {
   /**
    * Updates the editable fields of a sharing operation in one shot. Any field
    * left undefined on the DTO is preserved. Rejects when no field is provided,
-   * when an operation is not found in the caller's community scope, or when
-   * the change would leave a public operation without any municipality.
+   * when an operation is not found in the caller's community scope, when
+   * the change would leave a public operation without any municipality, or
+   * when the resulting territory does not fit the type (`shared/territory.ts`).
+   *
+   * The territory rule runs only when the request touches the territory (type,
+   * communes, neighbourhoods, proximity basis or building): an operation created
+   * before the rule existed can still be renamed as it is.
    */
   @Transactional()
   async updateSharingOperation(id_sharing: number, dto: UpdateSharingOperationDTO, query_runner?: QueryRunner): Promise<void> {
-    if (dto.name === undefined && dto.type === undefined && dto.municipality_nis_codes === undefined) {
+    const touches_territory =
+      dto.type !== undefined ||
+      dto.municipality_nis_codes !== undefined ||
+      dto.municipality_districts !== undefined ||
+      dto.proximity_basis !== undefined ||
+      dto.building_address !== undefined;
+    if (dto.name === undefined && !touches_territory) {
       throw new AppError(SHARING_OPERATION_ERRORS.UPDATE_SHARING_OPERATION.NO_FIELDS_TO_UPDATE, 400);
     }
     const sharingOp = await this.sharing_operationRepository.getSharingOperationById(id_sharing, query_runner);
@@ -672,17 +957,43 @@ export class SharingOperationService implements ISharingOperationService {
         );
       }
     }
+    const territory = touches_territory
+      ? this.resolveTerritoryOrThrow("updateSharingOperation", {
+          type: dto.type ?? sharingOp.type,
+          nis_codes: dto.municipality_nis_codes ?? (sharingOp.municipalities ?? []).map((link) => link.nis_code),
+          proximity_basis: dto.proximity_basis !== undefined ? dto.proximity_basis : (sharingOp.proximity_basis ?? null),
+          districts:
+            dto.municipality_districts !== undefined
+              ? SharingOperationService.districtsFromDto(dto.municipality_districts)
+              : SharingOperationService.districtsOf(sharingOp),
+          has_building_address:
+            dto.building_address !== undefined ? dto.building_address !== null : SharingOperationService.hasBuildingAddress(sharingOp),
+        })
+      : null;
     try {
-      if (dto.name !== undefined || dto.type !== undefined) {
-        await this.sharing_operationRepository.updateSharingOperationFields(id_sharing, { name: dto.name, type: dto.type }, query_runner);
+      const id_building_address = territory ? await this.buildingAddressId(dto.building_address, territory, query_runner) : undefined;
+      if (dto.name !== undefined || territory) {
+        await this.sharing_operationRepository.updateSharingOperationFields(
+          id_sharing,
+          {
+            name: dto.name,
+            type: dto.type,
+            proximity_basis: territory ? territory.proximity_basis : undefined,
+            id_building_address,
+          },
+          query_runner,
+        );
       }
-      if (dto.municipality_nis_codes !== undefined) {
-        await this.sharing_operationRepository.replaceMunicipalities(id_sharing, dto.municipality_nis_codes, query_runner);
+      if (territory) {
+        await this.sharing_operationRepository.replaceMunicipalities(id_sharing, territory.municipalities, query_runner);
       }
       const changed_fields: string[] = [];
       if (dto.name !== undefined) changed_fields.push("name");
       if (dto.type !== undefined) changed_fields.push("type");
       if (dto.municipality_nis_codes !== undefined) changed_fields.push("municipality_nis_codes");
+      if (dto.municipality_districts !== undefined) changed_fields.push("municipality_districts");
+      if (dto.proximity_basis !== undefined) changed_fields.push("proximity_basis");
+      if (dto.building_address !== undefined) changed_fields.push("building_address");
       await this.auditLogService.log(
         {
           action: AUDIT_ACTIONS.SHARING_OPERATION_UPDATED,
@@ -1139,6 +1450,12 @@ export class SharingOperationService implements ISharingOperationService {
           "Hard delete refused: meter has already started",
         );
         throw new AppError(SHARING_OPERATION_ERRORS.DELETE_METER_FROM_SHARING.HARD_DELETE_NOT_FUTURE, 400);
+      }
+      // Refused like PATCH /meters/data/delete: the meter would be left without any record.
+      const { previous } = await this.meterRepository.getMeterDataNeighbours(id_meter, latestMeterData.start_date, query_runner);
+      if (!previous) {
+        logger.warn({ operation: "deleteMeterFromSharingOperation", id_meter }, "Hard delete refused: the meter's only record");
+        throw new AppError(METER_ERRORS.FUTURE_METER_DATA.ONLY_RECORD, 400);
       }
       const previousStartDate = latestMeterData.start_date;
       const previousEndDate = latestMeterData.end_date;

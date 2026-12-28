@@ -26,21 +26,12 @@
       "name_wrong_type": "Het veld 'name' moet een string zijn",
       "sort_name_out_of_range": "De waarde van 'sort_name' moet 'ASC' of 'DESC' zijn"
     },
-    "create_consumer": {
-      "energy_allocated_percentage_min_minus_1": "Het veld 'energy_allocated_percentage' is ongeldig, de minimumwaarde is -1",
-      "energy_allocated_percentage_max_1": "Het veld 'energy_allocated_percentage' is ongeldig, de maximumwaarde is 1"
-    },
     "create_iteration": {
-      "number_min_1": "Het veld 'number' is ongeldig, de minimumwaarde is 1",
-      "number_max_3": "Het veld 'number' is ongeldig, de maximumwaarde is 3",
-      "energy_allocated_percentage_min_0": "Het veld 'energy_allocated_percentage' is ongeldig, de minimumwaarde is 0",
-      "consumer_sum_1": "De som van 'energy_allocated_percentage' van de consumenten moet gelijk zijn aan 1"
+      "number_min_1": "Het veld 'number' is ongeldig, de minimumwaarde is 1"
     },
-    "create_key": {
-      "iteration_sum_1": "De som van 'energy_allocated_percentage' van de iteraties moet gelijk zijn aan 1"
+    "evaluate_keys": {
+      "too_many": "Te veel sleutels om in één keer te beoordelen (maximaal 50)"
     },
-    "update_key": {
-      "iteration_sum_1": "De som van 'energy_allocated_percentage' van de iteraties moet gelijk zijn aan 1"
-    }
+    "invalid_key": "De sleutel is niet geldig: ze kan niet worden opgeslagen"
   }
 }

@@ -1,4 +1,5 @@
 import type {
+  CompleteMeterDataDTO,
   CreateMeterDTO,
   DeactivateMeterDTO,
   DeleteFutureMeterDataDTO,
@@ -10,6 +11,7 @@ import type {
   MetersDTO,
   PartialMeterDTO,
   PatchMeterDataDTO,
+  UpdateFutureMeterDataDTO,
   UpdateMeterAddressDTO,
   UpdateMeterDTO,
 } from "../api/meter.dtos.js";
@@ -90,8 +92,21 @@ export interface IMeterService {
   deleteMeter(id: string): Promise<void>;
 
   /**
-   * Deletes latest meter data configuration.
+   * Edits a meter data configuration that has not started yet, its start date included, or corrects
+   * the start date of one that has.
+   * @param updated_meter_data - DTO including the record's ID and the fields to change.
+   */
+  updateFutureMeterData(updated_meter_data: UpdateFutureMeterDataDTO): Promise<void>;
+
+  /**
+   * Deletes a meter data configuration that has not started yet.
    * @param delete_meter_data - DTO including ID meter data.
    */
   deleteLatestMeterData(delete_meter_data: DeleteFutureMeterDataDTO): Promise<void>;
+
+  /**
+   * Fills fields that are empty on a meter and on its reference record, without creating a period.
+   * @param complete - DTO including the EAN and the fields to fill.
+   */
+  completeMeterData(complete: CompleteMeterDataDTO): Promise<void>;
 }

@@ -25,6 +25,9 @@ export class AddressRepository implements IAddressRepository {
     // ` 12 ` and `12` are now different strings where they used to be the same
     // integer — without this, dedup misses and the row is inserted again.
     const number = normaliseHouseNumber(new_address.number);
+    // A blank box is no box: NULL, both in the lookup and in the row stored. Stored as "", it was
+    // never found again (the lookup asks for NULL), and the same address was inserted on every write.
+    const supplement = new_address.supplement?.trim() || null;
     // Check if address already exist
     let qb = manager.createQueryBuilder(Address, "address");
     qb = qb
@@ -34,10 +37,11 @@ export class AddressRepository implements IAddressRepository {
       .andWhere("address.postcode = :postcode", { postcode: new_address.postcode });
 
     // Handle 'supplement' explicitly because strict equality with NULL works differently in SQL
-    if (new_address.supplement) {
-      qb = qb.andWhere("address.supplement = :supplement", { supplement: new_address.supplement });
+    if (supplement) {
+      qb = qb.andWhere("address.supplement = :supplement", { supplement });
     } else {
-      qb = qb.andWhere("address.supplement IS NULL");
+      // "" too: the rows stored before blanks became NULL.
+      qb = qb.andWhere("(address.supplement IS NULL OR TRIM(address.supplement) = '')");
     }
     const existing_address = await qb.getOne();
 
@@ -60,7 +64,7 @@ export class AddressRepository implements IAddressRepository {
       // address with a box number never matched itself on the next write: the
       // lookup asked for the box, the stored row had none, and a duplicate was
       // inserted every single time.
-      supplement: new_address.supplement,
+      supplement: supplement ?? undefined,
       country: new_address.country ?? "BE",
       best_address_id: new_address.best_address_id ?? null,
       latitude: has_pin ? new_address.latitude : null,

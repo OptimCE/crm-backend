@@ -21,6 +21,9 @@ type CommunityType = Community;
 /**
  * Entity representing a generic member.
  * Base class for Individual and Company.
+ *
+ * Only the name, the type and the status are always there. The addresses, the IBAN and most of the
+ * sub-entities' fields are null until somebody fills them in: see `shared/member/completeness.ts`.
  */
 @Entity("member")
 @Index("idx_member_home_addr", ["home_address"])
@@ -44,20 +47,20 @@ export class Member {
    */
   @ManyToOne(() => Address, { onDelete: "CASCADE" })
   @JoinColumn({ name: "id_home_address" })
-  home_address!: Address;
+  home_address!: Address | null;
 
   /**
    * Billing address.
    */
   @ManyToOne(() => Address, { onDelete: "CASCADE" })
   @JoinColumn({ name: "id_billing_address" })
-  billing_address!: Address;
+  billing_address!: Address | null;
 
   /**
    * IBAN for payments.
    */
-  @Column({ name: "iban", type: "varchar", length: 255 })
-  IBAN!: string;
+  @Column({ name: "iban", type: "varchar", length: 255, nullable: true })
+  IBAN!: string | null;
 
   /**
    * Member status (Active, Inactive, etc.).
@@ -138,7 +141,7 @@ export class Manager {
    * Phone number.
    */
   @Column({ name: "phone_number", type: "varchar", length: 255, nullable: true })
-  phone_number?: string;
+  phone_number?: string | null;
 
   @CreateDateColumn({ name: "created_at" })
   created_at!: Date;
@@ -179,14 +182,14 @@ export class Individual {
   /**
    * National Registry Number.
    */
-  @Column({ name: "nrn", type: "varchar", length: 255 })
-  NRN!: string;
+  @Column({ name: "nrn", type: "varchar", length: 255, nullable: true })
+  NRN!: string | null;
 
   /**
    * Contact email.
    */
-  @Column({ type: "varchar", length: 255 })
-  email!: string;
+  @Column({ type: "varchar", length: 255, nullable: true })
+  email!: string | null;
 
   /**
    * Phone number.
@@ -230,13 +233,13 @@ export class Company {
   /**
    * VAT Number.
    */
-  @Column({ name: "vat_number", type: "varchar", length: 255 })
-  vat_number!: string;
+  @Column({ name: "vat_number", type: "varchar", length: 255, nullable: true })
+  vat_number!: string | null;
 
   /**
-   * Associated Manager.
+   * Associated Manager (the legal representative), null until one is encoded.
    */
-  @ManyToOne(() => Manager)
+  @ManyToOne(() => Manager, { nullable: true })
   @JoinColumn({ name: "id_manager" })
-  manager!: Manager;
+  manager!: Manager | null;
 }

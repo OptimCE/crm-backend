@@ -41,6 +41,7 @@ export interface CommunityDashboardCountsRow {
   meters_waiting_manager: string;
   meters_without_active_data: string;
   meters_not_in_sharing_operation: string;
+  meters_incomplete: string;
   operations_total: string;
   operations_without_valid_key: string;
   operations_with_pending_key: string;

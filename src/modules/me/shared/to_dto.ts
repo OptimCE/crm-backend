@@ -59,11 +59,11 @@ export function toMemberPartialDTO(member: Member): MeMembersPartialDTO {
 }
 
 /**
- * The same partial DTO, plus which of the member's fields are still blank.
+ * The same partial DTO, plus which of the member's fields are still missing.
  *
  * Separate from `toMemberPartialDTO` because completeness is only ANSWERABLE
- * when the sub-type row and both addresses are loaded. `getMembersList` and
- * `getMemberById` join them; the meter queries that embed a member as a
+ * when the sub-type row, the company's manager and both addresses are loaded.
+ * `getMembersList` and `getMemberById` join them; the meter queries that embed a member as a
  * `holder` reference do not, and running the check there would report every
  * holder as missing an address. An absent `missing_fields` therefore means "not
  * evaluated", never "complete" — which is why the field is optional rather than
@@ -83,6 +83,7 @@ export function toMemberDTO(member: Member): MeIndividualDTO | MeCompanyDTO {
     iban: member.IBAN,
     home_address: toAddressDTO(member.home_address),
     billing_address: toAddressDTO(member.billing_address),
+    missing_fields: memberMissingFields(member),
   };
 
   // 2. Switch based on Type
@@ -104,7 +105,7 @@ export function toMemberDTO(member: Member): MeIndividualDTO | MeCompanyDTO {
     return {
       ...baseDto,
       vat_number: member.company_details.vat_number,
-      manager: toManagerDTO(member.company_details.manager), // Required for company
+      manager: member.company_details.manager ? toManagerDTO(member.company_details.manager) : undefined,
       community: {
         id: member.community.id,
         name: member.community.name,
@@ -132,18 +133,19 @@ export function toDocumentExposed(document: Document): MeDocumentDTO {
 function toMetersDataDTO(data: MeterData): MetersDataDTO {
   const dto = new MetersDataDTO();
   dto.id = data.id;
-  dto.description = data.description || "";
-  dto.sampling_power = data.sampling_power || 0;
+  // An absent value is null, never disguised as "" or 0 (same as meters/shared/to_dto.ts).
+  dto.description = data.description ?? null;
+  dto.sampling_power = data.sampling_power ?? null;
   dto.status = data.status;
-  dto.amperage = data.amperage || 0;
+  dto.amperage = data.amperage ?? null;
   dto.rate = data.rate;
   dto.client_type = data.client_type;
   dto.start_date = data.start_date;
   if (data.end_date) dto.end_date = data.end_date;
-  dto.injection_status = data.injection_status!;
-  dto.production_chain = data.production_chain!;
-  dto.totalGenerating_capacity = data.total_generating_capacity || 0;
-  dto.grd = data.grd || "";
+  dto.injection_status = data.injection_status ?? null;
+  dto.production_chain = data.production_chain ?? null;
+  dto.totalGenerating_capacity = data.total_generating_capacity ?? null;
+  dto.grd = data.grd?.trim() ? data.grd : null;
   dto.grd_source = data.grd_source ?? null;
   dto.grd_data_version = data.grd_data_version ?? null;
 
@@ -165,14 +167,11 @@ export function toMeterDTO(meter: Meter): MeMeterDTO {
     name: meter.community.name,
     logo_url: meter.community.logo_url,
   };
-  dto.meter_number = meter.meter_number;
-
-  if (meter.address) {
-    dto.address = toAddressDTO(meter.address);
-  }
-
+  dto.meter_number = meter.meter_number ?? null;
+  // A meter recorded without an address answers null, as on the manager's side.
+  dto.address = toAddressDTO(meter.address);
   dto.tarif_group = meter.tarif_group;
-  dto.phases_number = meter.phases_number;
+  dto.phases_number = meter.phases_number ?? null;
   dto.reading_frequency = meter.reading_frequency;
 
   const { active, history, future } = classifyMeterDataByDate(meter.meter_data, toMetersDataDTO, appTodayISO());

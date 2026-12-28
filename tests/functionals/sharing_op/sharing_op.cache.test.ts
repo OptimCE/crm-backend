@@ -904,4 +904,56 @@ describe("(Cache Integration) Sharing Operation Module", () => {
       expect(publicSharingOpKeys(cache.keys() as string[])).toHaveLength(0);
     });
   });
+
+  // ────────────────────────────────────────────────────────────────────────────
+  // A meter's own views (its page, the meters list, the map) show the operation it
+  // is in: every writer of a meter's membership drops them. They stayed stale up to
+  // a minute.
+  // ────────────────────────────────────────────────────────────────────────────
+  describe("Cache Invalidation — the meter's own views", () => {
+    const meterViewKeys = (keys: string[]): string[] =>
+      keys.filter((k) => k.includes("meters:list") || k.includes("meters:map") || k.includes("meters:detail"));
+
+    async function populateMeterViews(): Promise<ICacheService> {
+      const cache = await getCacheService();
+      const { default: app } = await import("../../../src/app.js");
+      for (const path of ["/meters/", "/meters/map", `/meters/${existingEAN}`]) {
+        await request(app).get(path).set("x-user-id", AUTH_USER_ADMIN).set("x-community-id", AUTH_COMMUNITY_1).set("x-user-orgs", ORGS_GESTIONNAIRE);
+      }
+      expect(meterViewKeys(cache.keys() as string[])).toHaveLength(3);
+      return cache;
+    }
+
+    it("drops them when a meter is added to an operation", async () => {
+      const cache = await populateMeterViews();
+      const { default: app } = await import("../../../src/app.js");
+
+      const response = await request(app)
+        .post("/sharing_operations/meter")
+        .send({ id_sharing: existingSharingOpId2, ean_list: [existingEAN], date: "2024-06-01" })
+        .set("x-user-id", AUTH_USER_ADMIN)
+        .set("x-community-id", AUTH_COMMUNITY_1)
+        .set("x-user-orgs", ORGS_GESTIONNAIRE);
+      expect(response.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(meterViewKeys(cache.keys() as string[])).toHaveLength(0);
+    });
+
+    it("drops them when a meter is removed from an operation", async () => {
+      const cache = await populateMeterViews();
+      const { default: app } = await import("../../../src/app.js");
+
+      const response = await request(app)
+        .delete(`/sharing_operations/${existingSharingOpId1}/meter`)
+        .send({ id_sharing: existingSharingOpId1, id_meter: existingEAN, date: "2025-01-01" })
+        .set("x-user-id", AUTH_USER_ADMIN)
+        .set("x-community-id", AUTH_COMMUNITY_1)
+        .set("x-user-orgs", ORGS_GESTIONNAIRE);
+      expect(response.status).toBe(200);
+      await new Promise((r) => setTimeout(r, 50));
+
+      expect(meterViewKeys(cache.keys() as string[])).toHaveLength(0);
+    });
+  });
 });

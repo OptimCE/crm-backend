@@ -39,14 +39,21 @@ async function setStatus(status: MeterDataStatus, ean = EAN): Promise<void> {
 }
 
 /** The annexe's write, as its effects port issues it. */
-async function episode(op: number, dossier: number, status: RegulatoryStatus, from: string | null, to: string | null = null): Promise<void> {
+async function episode(
+  op: number,
+  dossier: number,
+  status: RegulatoryStatus,
+  from: string | null,
+  to: string | null = null,
+  episode_no = 1,
+): Promise<void> {
   await (
     await db()
   ).query(
     `INSERT INTO regulatory_link_status
-       (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, regulatory_status, valid_from, valid_to)
-     VALUES (1, $1, $2, $3, $4, $5, $6, $7)`,
-    [op, RegulatorySubjectType.METER, EAN, dossier, status, from, to],
+       (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, regulatory_status, valid_from, valid_to, episode_no)
+     VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8)`,
+    [op, RegulatorySubjectType.METER, EAN, dossier, status, from, to, episode_no],
   );
 }
 
@@ -100,6 +107,109 @@ describe("(Functional) regulatory_link_status -> meter_data alignment", () => {
       ["2026-06-01", "2026-08-31", MeterDataStatus.ACTIVE],
       ["2026-09-01", null, MeterDataStatus.WAITING_GRD],
     ]);
+  });
+
+  it.each([
+    ["one procedure", 10, 2],
+    ["two procedures", 11, 1],
+  ])("aligns the days of each of two stays, held by %s", async (_label, dossier, episode_no) => {
+    await setStatus(MeterDataStatus.WAITING_GRD);
+
+    await episode(1, 10, RegulatoryStatus.ACTIVE, "2026-01-01", "2026-05-31");
+    await episode(1, dossier, RegulatoryStatus.ACTIVE, "2026-09-01", null, episode_no);
+
+    expect((await rows()).map((r) => [r.start_date, r.end_date, r.status])).toEqual([
+      ["2024-01-01", "2025-12-31", MeterDataStatus.WAITING_GRD],
+      ["2026-01-01", "2026-05-31", MeterDataStatus.ACTIVE],
+      ["2026-06-01", "2026-08-31", MeterDataStatus.WAITING_GRD],
+      ["2026-09-01", null, MeterDataStatus.ACTIVE],
+    ]);
+  });
+
+  describe("keeps to the stay the episode is about", () => {
+    const { ACTIVE, INACTIVE, WAITING_GRD } = MeterDataStatus;
+
+    /** The meter's rows from 2024-01-01, one per [first day, operation, status], end to end. */
+    async function timeline(...parts: [string, number | null, MeterDataStatus][]): Promise<void> {
+      const database = await db();
+      for (const [day] of parts.slice(1)) {
+        await database.query("SELECT meter_data_split(id, $2) FROM meter_data WHERE ean = $1 AND end_date IS NULL", [EAN, day]);
+      }
+      for (const [day, operation, status] of parts) {
+        await database.query("UPDATE meter_data SET id_sharing_operation = $3, status = $4 WHERE ean = $1 AND start_date = $2", [
+          EAN,
+          day,
+          operation,
+          status,
+        ]);
+      }
+    }
+    const statuses = async (): Promise<[string, number][]> => (await rows()).map((r) => [r.start_date, r.status]);
+    /** The annexe's upsert: it sets the four columns, changed or not. */
+    const rewrite = async (from: string): Promise<unknown> =>
+      (await db()).query(
+        `INSERT INTO regulatory_link_status
+           (id_community, id_sharing_operation, subject_type, subject_ref, id_dossier_origin, episode_no, regulatory_status, valid_from)
+         VALUES (1, 1, 1, $1, 10, 1, 5, $2)
+         ON CONFLICT (id_dossier_origin, subject_type, subject_ref, episode_no)
+         DO UPDATE SET regulatory_status = EXCLUDED.regulatory_status, valid_from = EXCLUDED.valid_from,
+                       valid_to = EXCLUDED.valid_to, regulatory_ref = EXCLUDED.regulatory_ref`,
+        [EAN, from],
+      );
+
+    const COMEBACK: [string, number][] = [
+      ["2024-01-01", ACTIVE],
+      ["2026-06-01", INACTIVE],
+      ["2026-09-01", WAITING_GRD],
+    ];
+
+    it("an open-ended one leaves the comeback waiting, rewritten or not", async () => {
+      await timeline(["2024-01-01", 1, WAITING_GRD], ["2026-06-01", null, INACTIVE], ["2026-09-01", 1, WAITING_GRD]);
+      await episode(1, 10, RegulatoryStatus.ACTIVE, "2024-01-01");
+      expect(await statuses()).toEqual(COMEBACK);
+
+      await rewrite("2024-01-01");
+      expect(await statuses()).toEqual(COMEBACK);
+    });
+
+    it("so when nothing is recorded in between", async () => {
+      await timeline(["2024-01-01", 1, WAITING_GRD], ["2026-06-01", null, INACTIVE], ["2026-09-01", 1, WAITING_GRD]);
+      await (await db()).query("DELETE FROM meter_data WHERE ean = $1 AND start_date = '2026-06-01'", [EAN]);
+      await episode(1, 10, RegulatoryStatus.ACTIVE, "2024-01-01");
+      expect(await statuses()).toEqual([COMEBACK[0], COMEBACK[2]]);
+    });
+
+    it("the comeback's own episode turns it active, and only it", async () => {
+      await timeline(["2024-01-01", 1, WAITING_GRD], ["2026-06-01", null, INACTIVE], ["2026-09-01", 1, WAITING_GRD]);
+      await episode(1, 11, RegulatoryStatus.ACTIVE, "2026-09-01");
+      expect(await statuses()).toEqual([
+        ["2024-01-01", WAITING_GRD],
+        ["2026-06-01", INACTIVE],
+        ["2026-09-01", ACTIVE],
+      ]);
+    });
+
+    it.each([
+      ["waiting", WAITING_GRD],
+      ["already active", ACTIVE],
+    ])("a later waiting record of the same stay follows, the first being %s", async (_first, first) => {
+      await timeline(["2024-01-01", 1, first], ["2026-06-01", 1, WAITING_GRD], ["2026-09-01", 1, WAITING_GRD]);
+      await episode(1, 10, RegulatoryStatus.ACTIVE, "2024-01-01");
+      expect(await statuses()).toEqual([
+        ["2024-01-01", ACTIVE],
+        ["2026-06-01", ACTIVE],
+        ["2026-09-01", ACTIVE],
+      ]);
+    });
+
+    it("the stay is the first that reaches the effect date, though it begins after it", async () => {
+      await timeline(["2024-01-01", null, INACTIVE], ["2026-06-01", 1, WAITING_GRD]);
+      await episode(1, 10, RegulatoryStatus.ACTIVE, "2026-05-01");
+      expect(await statuses()).toEqual([
+        ["2024-01-01", INACTIVE],
+        ["2026-06-01", ACTIVE],
+      ]);
+    });
   });
 
   it("leaves an already active meter alone (the baseline confirms what the CRM had)", async () => {

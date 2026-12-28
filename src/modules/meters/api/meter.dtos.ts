@@ -8,13 +8,18 @@ import {
   IsEnum,
   IsIn,
   IsInt,
+  IsLatitude,
+  IsLongitude,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
+  IsPositive,
   IsString,
   Matches,
   MaxLength,
   Min,
+  ValidateIf,
   ValidateNested,
 } from "class-validator";
 import { HOUSE_NUMBER_PATTERN } from "../../../shared/address/house-number.js";
@@ -25,6 +30,37 @@ import { METER_ERRORS } from "../shared/meter.errors.js";
 import { withError } from "../../../shared/errors/dtos.errors.validation.js";
 import { ClientType, InjectionStatus, MeterDataStatus, MeterRate, ProductionChain, ReadingFrequency, TarifGroup } from "../shared/meter.types.js";
 import { GLOBAL_ERRORS } from "../../../shared/errors/errors.js";
+import { BlankToNull } from "../../../shared/member/blank.transform.js";
+import type { MeterMissingField } from "../../../shared/meter/completeness.js";
+
+/** Present in the body, `null` included: unlike `@IsOptional`, it refuses the null a column cannot hold. */
+const isSent = (_: object, value: unknown): boolean => value !== undefined;
+
+/**
+ * A number field a form may leave empty: `""` or blanks become `null` (so `@IsOptional` skips it and
+ * the column gets NULL), a numeric text becomes a number. `@Type(() => Number)` would turn `""` into
+ * 0, which `@Min(1)` then refuses as if somebody had typed it.
+ */
+const BlankNumberToNull = (): PropertyDecorator =>
+  Transform(({ obj, key }: { obj: Record<string, unknown>; key: string }) => {
+    const raw = obj[key];
+    if (typeof raw !== "string") return raw;
+    return raw.trim() === "" ? null : Number(raw);
+  });
+
+/**
+ * An address a creation form left entirely empty is no address: `null`, like any other blank optional
+ * field. Creation only: on an edit or a completion only an explicit `null` means "no address".
+ * Applied after the nested conversion, so `value` is already the DTO instance (or the raw value it
+ * could not convert, left for the validator).
+ */
+const BlankAddressToNull = (): PropertyDecorator =>
+  Transform(({ value }: { value: unknown }) => {
+    if (value === null || typeof value !== "object") return value;
+    const parts = value as Record<string, unknown>;
+    const blank = (part: unknown): boolean => part === null || part === undefined || (typeof part === "string" && part.trim() === "");
+    return ["street", "number", "postcode", "city"].every((part) => blank(parts[part])) ? null : value;
+  });
 
 /**
  * Query parameters for filtering and paginating a list of meters.
@@ -141,6 +177,19 @@ export class MeterPartialQuery extends PaginationQuery {
   @IsInt(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER))
   @IsOptional()
   holder_id?: number;
+
+  /**
+   * Only the meters that lack a field (true), or only the complete ones (false). "Incomplete" is the
+   * rule behind `missing_fields` and the dashboard's `meters.incomplete`
+   * (src/shared/meter/completeness.ts). `true` or `false`; anything else is refused (422).
+   */
+  // Not `@Type(() => Boolean)`, which reads the query string "false" as true. Any other value goes
+  // through as it is, for `@IsBoolean` to refuse.
+  @Expose()
+  @Transform(({ value }) => (value === "true" ? true : value === "false" ? false : value === "" ? undefined : value))
+  @IsBoolean(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.BOOLEAN))
+  @IsOptional()
+  incomplete?: boolean;
 }
 
 /**
@@ -173,15 +222,15 @@ export class PartialMeterDTO {
   @Expose()
   EAN!: string;
   /**
-   * Physical meter number.
+   * Physical meter number; null until somebody fills it in.
    */
   @Expose()
-  meter_number!: string;
+  meter_number!: string | null;
   /**
-   * Address of the meter.
+   * Address of the meter; null until somebody fills it in.
    */
   @Expose()
-  address!: AddressDTO;
+  address!: AddressDTO | null;
   /**
    * Current holder (member) of the meter.
    */
@@ -192,6 +241,12 @@ export class PartialMeterDTO {
    */
   @Expose()
   status!: MeterDataStatus;
+  /**
+   * ID of the meter data record selected for this view, only while it has not started yet: what
+   * `PATCH /meters/data/future` edits.
+   */
+  @Expose()
+  id_meter_data?: number;
   /**
    * Start date (`YYYY-MM-DD`) of the meter data record selected for this view.
    * In the sharing-operation tabs, lets the UI tell whether the row is a future-only
@@ -216,22 +271,29 @@ export class PartialMeterDTO {
    */
   @Expose()
   injection_status?: InjectionStatus | null;
+  /**
+   * The fields the meter still lacks (src/shared/meter/completeness.ts); empty when it is complete.
+   * Only on the manager's meters list: `undefined` means "not evaluated", never "complete".
+   */
+  @Expose()
+  missing_fields?: MeterMissingField[];
 }
 
 /**
  * DTO representing detailed meter configuration and status for a specific period (history/current/future).
+ * A field nobody filled in is `null`, never `0` or `""`.
  */
 export class MetersDataDTO {
   @Expose()
   id!: number;
   @Expose()
-  description!: string;
+  description!: string | null;
   @Expose()
-  sampling_power!: number;
+  sampling_power!: number | null;
   @Expose()
   status!: MeterDataStatus;
   @Expose()
-  amperage!: number;
+  amperage!: number | null;
   @Expose()
   rate!: MeterRate;
   @Expose()
@@ -241,15 +303,15 @@ export class MetersDataDTO {
   @Expose()
   end_date!: string;
   @Expose()
-  injection_status!: InjectionStatus;
+  injection_status!: InjectionStatus | null;
   @Expose()
-  production_chain!: ProductionChain;
+  production_chain!: ProductionChain | null;
   @Expose()
-  totalGenerating_capacity!: number;
+  totalGenerating_capacity!: number | null;
   @Expose()
   member?: MembersPartialDTO;
   @Expose()
-  grd!: string;
+  grd!: string | null;
   /** `auto` (prefilled from the address and kept), `manual`, or null when the origin is unknown. */
   @Expose()
   grd_source!: string | null;
@@ -266,18 +328,27 @@ export class MetersDataDTO {
 export class MetersDTO {
   @Expose()
   EAN!: string;
+  /** Null until somebody fills it in, like `address` and `phases_number`. */
   @Expose()
-  meter_number!: string;
+  meter_number!: string | null;
   @Expose()
-  address!: AddressDTO;
+  address!: AddressDTO | null;
   @Expose()
   holder?: MembersPartialDTO;
   @Expose()
   tarif_group!: TarifGroup;
   @Expose()
-  phases_number!: number;
+  phases_number!: number | null;
   @Expose()
   reading_frequency!: ReadingFrequency;
+
+  /**
+   * The fields the meter still lacks (src/shared/meter/completeness.ts), judged on the meter and on
+   * its record in force (or, before it starts, its first one); empty when it is complete. Only on
+   * the manager's detail: `undefined` means "not evaluated", never "complete".
+   */
+  @Expose()
+  missing_fields?: MeterMissingField[];
 
   /**
    * Currently active meter data configuration.
@@ -345,18 +416,12 @@ export class MeterConsumptionDTO {
 }
 
 /**
- * DTO for creating or updating a MeterData configuration period.
+ * The fields of a MeterData configuration period that may be left out. One rule on every path that
+ * writes a record (a new period, a same-day correction, the edit of a record to come): an ABSENT
+ * field is inherited from the previous record / unchanged, and an explicit `null` or a blank text or
+ * number leaves it empty (`@IsOptional` lets `null` through). Blanks become null before validation.
  */
-export class CreateMeterDataDTO {
-  /**
-   * Start date of validity for this configuration (`YYYY-MM-DD`, calendar date, no time/zone).
-   */
-  @Expose()
-  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.DATE))
-  @Matches(/^\d{4}-\d{2}-\d{2}$/, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.DATE))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  start_date!: string;
-
+export class MeterDataOptionalFieldsDTO {
   /**
    * End date of validity (`YYYY-MM-DD`, optional).
    */
@@ -367,59 +432,33 @@ export class CreateMeterDataDTO {
   end_date?: string;
 
   /**
-   * Status of the meter during this period.
+   * Description or label. Blank = empty (null).
    */
   @Expose()
-  @Type(() => Number)
-  @IsEnum(MeterDataStatus, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.METER_DATA_STATUS))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  status!: MeterDataStatus;
-
-  /**
-   * Rate type (single, double, etc.).
-   */
-  @Expose()
-  @Type(() => Number)
-  @IsEnum(MeterRate, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.METER_RATE))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  rate!: MeterRate;
-
-  /**
-   * Type of client (residential, professional, etc.).
-   */
-  @Expose()
-  @Type(() => Number)
-  @IsEnum(ClientType, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.CLIENT_TYPE))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  client_type!: ClientType;
-
-  // --- Optional Configuration Fields ---
-
-  /**
-   * Description or label.
-   */
-  @Expose()
+  @BlankToNull()
   @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
   @IsOptional()
-  description?: string;
+  description?: string | null;
 
   /**
-   * Sampling power.
+   * Sampling power. Blank = empty (null), never 0.
    */
   @Expose()
-  @Type(() => Number)
+  @BlankNumberToNull()
+  @Min(0, withError(METER_ERRORS.VALIDATION.POWER_NOT_NEGATIVE))
   @IsNumber({}, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
   @IsOptional()
-  sampling_power?: number;
+  sampling_power?: number | null;
 
   /**
-   * Amperage.
+   * Amperage. Blank = empty (null), never 0.
    */
   @Expose()
-  @Type(() => Number)
+  @BlankNumberToNull()
+  @Min(0, withError(METER_ERRORS.VALIDATION.POWER_NOT_NEGATIVE))
   @IsNumber({}, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
   @IsOptional()
-  amperage?: number;
+  amperage?: number | null;
 
   /**
    * GRD (DSO) identifier: an operator's stable id (`ores`, `fluvius-imewo`).
@@ -431,11 +470,12 @@ export class CreateMeterDataDTO {
    * Postgres 22001 surfacing as a 500.
    */
   @Expose()
-  @Transform(({ value }) => (typeof value === "string" ? normaliseGrd(value) : value))
+  // A blank grd is no grd: null, so the column never holds "" (an unknown operator, not a value).
+  @Transform(({ value }) => (typeof value === "string" ? (value.trim() === "" ? null : normaliseGrd(value)) : value))
   @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
   @MaxLength(64, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
   @IsOptional()
-  grd?: string;
+  grd?: string | null;
 
   /**
    * Who chose `grd`: `auto` when the form kept the value dso-lookup prefilled,
@@ -468,7 +508,7 @@ export class CreateMeterDataDTO {
    * Injection status. `null` = no injection (a consumer); omitted on PATCH = unchanged.
    */
   @Expose()
-  @Type(() => Number)
+  @BlankNumberToNull()
   @IsEnum(InjectionStatus, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.INJECTION_STATUS))
   @IsOptional()
   injection_status?: InjectionStatus | null;
@@ -477,19 +517,20 @@ export class CreateMeterDataDTO {
    * Production chain type. `null` = no production; omitted on PATCH = unchanged.
    */
   @Expose()
-  @Type(() => Number)
+  @BlankNumberToNull()
   @IsEnum(ProductionChain, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.PRODUCTION_CHAIN))
   @IsOptional()
   production_chain?: ProductionChain | null;
 
   /**
-   * Total generating capacity.
+   * Total generating capacity. Blank = empty (null), never 0.
    */
   @Expose()
-  @Type(() => Number)
+  @BlankNumberToNull()
+  @Min(0, withError(METER_ERRORS.VALIDATION.POWER_NOT_NEGATIVE))
   @IsNumber({}, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
   @IsOptional()
-  total_generating_capacity?: number;
+  total_generating_capacity?: number | null;
 
   // --- Relations ---
 
@@ -510,6 +551,47 @@ export class CreateMeterDataDTO {
   @IsNumber({}, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER))
   @IsOptional()
   sharing_operation_id?: number;
+}
+
+/**
+ * DTO for creating or updating a MeterData configuration period.
+ */
+export class CreateMeterDataDTO extends MeterDataOptionalFieldsDTO {
+  /**
+   * Start date of validity for this configuration (`YYYY-MM-DD`, calendar date, no time/zone).
+   */
+  @Expose()
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.DATE))
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.DATE))
+  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
+  start_date!: string;
+
+  /**
+   * Status of the meter during this period.
+   */
+  @Expose()
+  @Type(() => Number)
+  @IsEnum(MeterDataStatus, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.METER_DATA_STATUS))
+  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
+  status!: MeterDataStatus;
+
+  /**
+   * Rate type (single, double, etc.).
+   */
+  @Expose()
+  @Type(() => Number)
+  @IsEnum(MeterRate, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.METER_RATE))
+  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
+  rate!: MeterRate;
+
+  /**
+   * Type of client (residential, professional, etc.).
+   */
+  @Expose()
+  @Type(() => Number)
+  @IsEnum(ClientType, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.CLIENT_TYPE))
+  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
+  client_type!: ClientType;
 }
 
 /**
@@ -539,21 +621,26 @@ export class CreateMeterDTO {
   EAN!: string;
 
   /**
-   * Physical Meter Number.
+   * Physical Meter Number. Optional: blank or absent is stored as NULL, and the meter is reported
+   * incomplete (`missing_fields`).
    */
   @Expose()
+  @BlankToNull()
   @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  meter_number!: string;
+  @MaxLength(255, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  meter_number?: string | null;
 
   /**
-   * Address of the meter.
+   * Address of the meter. Optional, and whole or absent: an address sent needs its street, number,
+   * postcode and city; one left entirely blank is no address (NULL).
    */
   @Expose()
   @Type(() => CreateAddressDTO)
+  @BlankAddressToNull()
   @ValidateNested()
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  address!: CreateAddressDTO;
+  @IsOptional()
+  address?: CreateAddressDTO | null;
 
   /**
    * Tariff group classification.
@@ -565,14 +652,14 @@ export class CreateMeterDTO {
   tarif_group!: TarifGroup;
 
   /**
-   * Number of phases (min 1).
+   * Number of phases (min 1). Optional: blank or absent is stored as NULL.
    */
   @Expose()
-  @Type(() => Number)
+  @BlankNumberToNull()
   @Min(1, withError(METER_ERRORS.VALIDATION.CREATE_METER.PHASE_NUMBER_MIN_1))
   @IsInt(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  phases_number!: number;
+  @IsOptional()
+  phases_number?: number | null;
 
   /**
    * Frequency of readings.
@@ -624,6 +711,73 @@ export class UpdateMeterAddressDTO {
   address!: CreateAddressDTO;
 }
 
+/**
+ * An address as an edit sends it, checked for its types only. What it must contain is checked by
+ * the service against {@link CreateAddressDTO}, on the parts that differ from the stored address
+ * (MeterService.updateMeter): a part a legacy address already lacks must not lock the meter.
+ */
+export class MeterAddressInputDTO {
+  @Expose()
+  @Type(() => String)
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  street?: string | null;
+
+  @Expose()
+  @Type(() => String)
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  number?: string | null;
+
+  @Expose()
+  @Type(() => String)
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  postcode?: string | null;
+
+  @Expose()
+  @Type(() => String)
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  city?: string | null;
+
+  @Expose()
+  @Type(() => String)
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  supplement?: string | null;
+
+  @Expose()
+  @Type(() => String)
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  country?: string | null;
+
+  @Expose()
+  @Type(() => String)
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  best_address_id?: string | null;
+
+  @Expose()
+  @Type(() => Number)
+  @IsLatitude(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
+  @IsOptional()
+  latitude?: number | null;
+
+  @Expose()
+  @Type(() => Number)
+  @IsLongitude(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
+  @IsOptional()
+  longitude?: number | null;
+}
+
+/**
+ * Body of `PUT /meters/`: the meter's own fields. A field left out is unchanged; `null` (or a blank
+ * text) clears an optional one (meter number, address, phases) and is refused on the core (tariff
+ * group, reading frequency). Only what differs from the stored meter is checked against the rules of
+ * a creation, so a meter saved before a rule existed stays editable.
+ */
 export class UpdateMeterDTO {
   /**
    * EAN Code (Unique Identifier).
@@ -638,49 +792,194 @@ export class UpdateMeterDTO {
   EAN!: string;
 
   /**
-   * Physical Meter Number.
+   * Physical Meter Number. Absent = unchanged, null or blank = cleared.
+   */
+  @Expose()
+  @BlankToNull()
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @MaxLength(255, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  meter_number?: string | null;
+
+  /**
+   * Address of the meter, whole. Absent = unchanged, an explicit `null` = cleared: nothing else clears
+   * it, so `{}`, an array, or an object holding only a box or a pin is refused (422) rather than read
+   * as "no address". An address equal to the stored one keeps it (no new address row, no geocoding).
+   */
+  @Expose()
+  @Type(() => MeterAddressInputDTO)
+  @IsObject(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
+  @ValidateNested()
+  @IsOptional()
+  address?: MeterAddressInputDTO | null;
+
+  /**
+   * Tariff group classification. Absent = unchanged; null is refused.
+   */
+  @Expose()
+  @Type(() => Number)
+  @ValidateIf(isSent)
+  @IsEnum(TarifGroup, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.TARIF_GROUP))
+  tarif_group?: TarifGroup;
+
+  /**
+   * Number of phases. Absent = unchanged, null or blank = cleared; a new value is at least 1.
+   */
+  @Expose()
+  @BlankNumberToNull()
+  @IsInt(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER))
+  @IsOptional()
+  phases_number?: number | null;
+
+  /**
+   * Frequency of readings. Absent = unchanged; null is refused.
+   */
+  @Expose()
+  @Type(() => Number)
+  @ValidateIf(isSent)
+  @IsEnum(ReadingFrequency, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.READING_FREQUENCY))
+  reading_frequency?: ReadingFrequency;
+}
+
+/**
+ * The rules a meter's own optional fields follow when they are given a value, checked by
+ * MeterService.updateMeter on what an edit changes only.
+ */
+export class MeterOwnFieldsRulesDTO {
+  @Expose()
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @MaxLength(255, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  meter_number?: string | null;
+
+  @Expose()
+  @Min(1, withError(METER_ERRORS.VALIDATION.CREATE_METER.PHASE_NUMBER_MIN_1))
+  @IsInt(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER))
+  @IsOptional()
+  phases_number?: number | null;
+}
+
+/**
+ * Body of `PATCH /meters/data/complete`: fills fields that are EMPTY on the meter and on its
+ * reference record (the record in force, or before the meter starts its first one; see
+ * src/shared/meter/completeness.ts), without creating a period.
+ *
+ * A field that already holds another value is refused (60023): changing a value is a dated change,
+ * through `PATCH /meters/data` or `PUT /meters/`. A value equal to the stored one is accepted and
+ * changes nothing. The holder and the sharing operation are never completed here (60024): who holds
+ * the meter, and in which operation it shares, are dated facts.
+ */
+export class CompleteMeterDataDTO {
+  /**
+   * EAN of the meter to complete. Not format-checked: it identifies a meter that already exists.
    */
   @Expose()
   @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
   @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  meter_number!: string;
+  EAN!: string;
+
+  // --- On the meter ---
+
+  @Expose()
+  @BlankToNull()
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @MaxLength(255, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  meter_number?: string | null;
 
   /**
-   * Address of the meter.
+   * A whole address (street, number, postcode, city), for a meter that has none, or whose stored
+   * address lacks its street, postcode or city: it then replaces it whole. `{}` is refused.
    */
   @Expose()
   @Type(() => CreateAddressDTO)
+  @IsObject(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
   @ValidateNested()
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  address!: CreateAddressDTO;
+  @IsOptional()
+  address?: CreateAddressDTO | null;
 
-  /**
-   * Tariff group classification.
-   */
   @Expose()
-  @Type(() => Number)
-  @IsEnum(TarifGroup, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.TARIF_GROUP))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  tarif_group!: TarifGroup;
-
-  /**
-   * Number of phases (min 1).
-   */
-  @Expose()
-  @Type(() => Number)
+  @BlankNumberToNull()
   @Min(1, withError(METER_ERRORS.VALIDATION.CREATE_METER.PHASE_NUMBER_MIN_1))
   @IsInt(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.INTEGER))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  phases_number!: number;
+  @IsOptional()
+  phases_number?: number | null;
 
-  /**
-   * Frequency of readings.
-   */
+  // --- On the reference record ---
+
+  /** Same rules as {@link MeterDataOptionalFieldsDTO.grd}; its provenance travels with it. */
   @Expose()
-  @Type(() => Number)
-  @IsEnum(ReadingFrequency, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.READING_FREQUENCY))
-  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
-  reading_frequency!: ReadingFrequency;
+  @Transform(({ value }) => (typeof value === "string" ? (value.trim() === "" ? null : normaliseGrd(value)) : value))
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @MaxLength(64, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  grd?: string | null;
+
+  @Expose()
+  @IsIn(["auto", "manual"], withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  grd_source?: "auto" | "manual" | null;
+
+  @Expose()
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @Matches(/^\d{4}\.\d{2}\.\d+(-draft)?$/, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @MaxLength(32, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  grd_data_version?: string | null;
+
+  @Expose()
+  @BlankNumberToNull()
+  @IsEnum(InjectionStatus, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.INJECTION_STATUS))
+  @IsOptional()
+  injection_status?: InjectionStatus | null;
+
+  @Expose()
+  @BlankNumberToNull()
+  @IsEnum(ProductionChain, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.PRODUCTION_CHAIN))
+  @IsOptional()
+  production_chain?: ProductionChain | null;
+
+  @Expose()
+  @BlankNumberToNull()
+  // Above 0: a power of 0 is what an empty one used to be stored as, it fills nothing.
+  @IsPositive(withError(METER_ERRORS.VALIDATION.POWER_POSITIVE))
+  @IsNumber({}, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
+  @IsOptional()
+  total_generating_capacity?: number | null;
+
+  @Expose()
+  @BlankNumberToNull()
+  // Above 0: a power of 0 is what an empty one used to be stored as, it fills nothing.
+  @IsPositive(withError(METER_ERRORS.VALIDATION.POWER_POSITIVE))
+  @IsNumber({}, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
+  @IsOptional()
+  sampling_power?: number | null;
+
+  @Expose()
+  @BlankNumberToNull()
+  // Above 0: a power of 0 is what an empty one used to be stored as, it fills nothing.
+  @IsPositive(withError(METER_ERRORS.VALIDATION.POWER_POSITIVE))
+  @IsNumber({}, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
+  @IsOptional()
+  amperage?: number | null;
+
+  @Expose()
+  @BlankToNull()
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.STRING))
+  @IsOptional()
+  description?: string | null;
+
+  // --- Refused: dated changes ---
+
+  /** Refused whatever its value (60024): a holder is set by a dated change (`PATCH /meters/data`). */
+  @Expose()
+  @IsOptional()
+  member_id?: unknown;
+
+  /** Refused whatever its value (60024): membership is managed by the sharing-operation endpoints. */
+  @Expose()
+  @IsOptional()
+  sharing_operation_id?: unknown;
 }
 
 /**
@@ -727,6 +1026,61 @@ export class DeactivateMeterDTO {
   @Matches(/^\d{4}-\d{2}-\d{2}$/, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.DATE))
   @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
   date!: string;
+}
+
+/**
+ * DTO for editing a MeterData record that has not started yet, its start date included, or for
+ * correcting the start date of one that has: then `start_date` is the only field accepted.
+ * Every field but the id is optional: an absent one is unchanged. `null` clears the fields that may
+ * be empty (end date, holder, sharing operation, production…) and is refused on the others.
+ */
+export class UpdateFutureMeterDataDTO extends MeterDataOptionalFieldsDTO {
+  /**
+   * ID of the meter data record to edit.
+   */
+  @Expose()
+  @Type(() => Number)
+  @IsNumber({}, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.NUMBER))
+  @IsNotEmpty(withError(METER_ERRORS.GENERIC_VALIDATION.EMPTY))
+  id_meter_data!: number;
+
+  /**
+   * New start date (`YYYY-MM-DD`), past or to come: after the previous record's start and before the
+   * next record's. The previous record then ends the day before it. A record that has already started
+   * cannot be moved after today.
+   */
+  @Expose()
+  @ValidateIf(isSent)
+  @IsString(withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.DATE))
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, withError(METER_ERRORS.GENERIC_VALIDATION.WRONG_TYPE.DATE))
+  start_date?: string;
+
+  /**
+   * Status of the meter during this period.
+   */
+  @Expose()
+  @Type(() => Number)
+  @ValidateIf(isSent)
+  @IsEnum(MeterDataStatus, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.METER_DATA_STATUS))
+  status?: MeterDataStatus;
+
+  /**
+   * Rate type (single, double, etc.).
+   */
+  @Expose()
+  @Type(() => Number)
+  @ValidateIf(isSent)
+  @IsEnum(MeterRate, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.METER_RATE))
+  rate?: MeterRate;
+
+  /**
+   * Type of client (residential, professional, etc.).
+   */
+  @Expose()
+  @Type(() => Number)
+  @ValidateIf(isSent)
+  @IsEnum(ClientType, withError(METER_ERRORS.VALIDATION.WRONG_TYPE.CLIENT_TYPE))
+  client_type?: ClientType;
 }
 
 /**
@@ -784,6 +1138,10 @@ export function pickMeterFilters(query: Record<string, unknown>): Record<string,
     "holder_id",
     "sharing_operation_id",
     "not_sharing_operation_id",
+    // The map honours the list's filters (MeterMapQuery), these two included: a key without them
+    // served a filtered map from the cache of an unfiltered one.
+    "located",
+    "incomplete",
     // /me/meters/map only. Omitting it would make two members' different
     // community filters share one cache entry inside the same user scope.
     "community_name",

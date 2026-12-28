@@ -165,11 +165,14 @@ EXECUTE FUNCTION update_changetimestamp_column();
 CREATE TABLE IF NOT EXISTS member (
     id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY UNIQUE,
     name VARCHAR(255) NOT NULL,
-    id_home_address INT NOT NULL,
+    -- The name, the type and the status are the only fields a member must have.
+    -- Anything else may be NULL until somebody fills it in (never a blank string);
+    -- crm-backend's shared/member/completeness.ts says what is still missing.
+    id_home_address INT NULL,
     FOREIGN KEY (id_home_address) REFERENCES address (id) ON DELETE CASCADE,
-    id_billing_address INT NOT NULL,
+    id_billing_address INT NULL,
     FOREIGN KEY (id_billing_address) REFERENCES address (id) ON DELETE CASCADE,
-    iban VARCHAR(255) NOT NULL,
+    iban VARCHAR(255) NULL,
     -- 1: Active; 2: Inactive; 3: Pending
     status INT NOT NULL CHECK (status IN (1, 2, 3)),
     -- 1: Individuals; 2: Company
@@ -209,8 +212,8 @@ CREATE TABLE IF NOT EXISTS individual (
     -- Same ID as MEMBER
     id INT PRIMARY KEY REFERENCES member (id) ON DELETE CASCADE,
     first_name VARCHAR(255) NOT NULL,
-    nrn VARCHAR(255) NOT NULL,
-    email VARCHAR(255) NOT NULL,
+    nrn VARCHAR(255) NULL,
+    email VARCHAR(255) NULL,
     phone_number VARCHAR(255),
     social_rate BOOLEAN NOT NULL DEFAULT FALSE,
     id_manager INT NULL REFERENCES manager (id)
@@ -221,8 +224,8 @@ CREATE INDEX idx_individual_manager ON individual (id_manager);
 CREATE TABLE IF NOT EXISTS company (
     -- Same ID as MEMBER
     id INT PRIMARY KEY REFERENCES member (id) ON DELETE CASCADE,
-    vat_number VARCHAR(255) NOT NULL,
-    id_manager INT NOT NULL REFERENCES manager (id)
+    vat_number VARCHAR(255) NULL,
+    id_manager INT NULL REFERENCES manager (id)
 );
 CREATE INDEX idx_companies_manager ON company (id_manager);
 
@@ -249,11 +252,13 @@ EXECUTE FUNCTION update_changetimestamp_column();
 
 CREATE TABLE IF NOT EXISTS meter (
     ean VARCHAR PRIMARY KEY,
-    meter_number VARCHAR(255) NOT NULL,
-    id_address INT NOT NULL REFERENCES address (id),
+    -- Optional since 2026-12-17 (database_script/2026-12-17_optional_meter_fields.sql):
+    -- NULL until somebody fills it in, like id_address and phases_number.
+    meter_number VARCHAR(255),
+    id_address INT REFERENCES address (id),
     -- 1: Low tension ; 2: High tension
     tarif_group INT NOT NULL CHECK (tarif_group IN (1, 2)),
-    phases_number INT NOT NULL,
+    phases_number INT,
     -- 1 : Monthly, 2 : Yearly
     reading_frequency INT NOT NULL CHECK (reading_frequency IN (1, 2)),
     created_at TIMESTAMP DEFAULT current_timestamp,
@@ -311,11 +316,23 @@ CREATE TABLE IF NOT EXISTS sharing_operation (
     is_public BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMP DEFAULT current_timestamp,
     updated_at TIMESTAMP DEFAULT current_timestamp,
-    id_community INT NOT NULL REFERENCES community (id) ON DELETE CASCADE
+    id_community INT NOT NULL REFERENCES community (id) ON DELETE CASCADE,
+    -- The building of a type 1 operation (within a building). Address rows are
+    -- shared, so losing one only clears the link.
+    id_building_address INT NULL REFERENCES address (id) ON DELETE SET NULL,
+    -- Why a CER (type 2) covers several communes (AGW of 17 March 2023, art. 24):
+    -- 1 same high-voltage substation, 2 installation across communes,
+    -- 3 wind turbine within 9 km of an adjacent commune.
+    proximity_basis SMALLINT NULL CONSTRAINT ck_sharing_operation_proximity_basis CHECK (
+        proximity_basis IS NULL OR proximity_basis IN (1, 2, 3)
+    )
 );
 CREATE INDEX idx_sharing_operation_community ON sharing_operation (
     id_community
 );
+CREATE INDEX idx_sharing_operation_building_address ON sharing_operation (
+    id_building_address
+) WHERE id_building_address IS NOT NULL;
 
 CREATE TRIGGER update_sharing_operation_modtime
 BEFORE UPDATE ON sharing_operation
@@ -330,6 +347,8 @@ CREATE TABLE IF NOT EXISTS sharing_operation_municipality (
     nis_code             INT NOT NULL REFERENCES municipality (
         nis_code
     ) ON DELETE RESTRICT,
+    -- Neighbourhoods the operation acts in within this commune (CER, CEC), free text.
+    districts            TEXT [] NOT NULL DEFAULT '{}',
     created_at           TIMESTAMP DEFAULT current_timestamp,
     PRIMARY KEY (id_sharing_operation, nis_code)
 );
@@ -589,6 +608,9 @@ EXECUTE FUNCTION update_changetimestamp_column();
 -- foreign key on purpose: `user_email` is denormalized at write time so the
 -- log survives user deletion / anonymization. `id_community` is nullable so
 -- background jobs running outside a request context can still emit entries.
+-- `idempotency_key` is given by a writer that may retry (an annexe, once its own
+-- database is committed): the same key lands once. NULL never conflicts. See
+-- database_script/2026-12-24_audit_log_idempotency_key.sql.
 CREATE TABLE IF NOT EXISTS audit_log (
     id              BIGSERIAL PRIMARY KEY,
     id_community    INT REFERENCES community (id) ON DELETE CASCADE,
@@ -599,7 +621,8 @@ CREATE TABLE IF NOT EXISTS audit_log (
     entity_id       VARCHAR(64),
     user_id         INT,
     user_email      VARCHAR(256),
-    payload         JSONB NOT NULL DEFAULT '{}'::jsonb
+    payload         JSONB NOT NULL DEFAULT '{}'::jsonb,
+    idempotency_key VARCHAR(128)
 );
 CREATE INDEX IF NOT EXISTS idx_audit_log_community_timestamp
     ON audit_log (id_community, timestamp DESC);
@@ -607,6 +630,8 @@ CREATE INDEX IF NOT EXISTS idx_audit_log_community_entity
     ON audit_log (id_community, entity_type, entity_id);
 CREATE INDEX IF NOT EXISTS idx_audit_log_community_action
     ON audit_log (id_community, action);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_audit_log_idempotency_key
+    ON audit_log (idempotency_key) WHERE idempotency_key IS NOT NULL;
 
 -- Durable per-user notifications. `id_user` is the recipient and mandatory scope
 -- (cascade-deleted with the user). `id_community` is nullable: a user can receive
@@ -732,7 +757,10 @@ CREATE INDEX IF NOT EXISTS ix_outbox_event_unpublished ON outbox_event (id) WHER
 -- regulator have authorised, as opposed to meter_data / sharing_operation_key,
 -- which say what the CRM wants. One row = one episode of a subject (a meter's
 -- EAN, or a key id) in an operation, opened by one dossier of the
--- administrative annexe. No row = not tracked (module inactive).
+-- administrative annexe. A dossier that takes a meter in, out and in again opens
+-- one episode per stay, numbered from 1 by `episode_no` (a key is always 1), set
+-- when the episode is opened and never moved. No row = not tracked (module
+-- inactive).
 --
 -- WRITTEN BY THE ANNEXE ONLY, through the four effect columns
 -- (regulatory_status, valid_from, valid_to, regulatory_ref): its DB role has
@@ -752,8 +780,13 @@ CREATE INDEX IF NOT EXISTS ix_outbox_event_unpublished ON outbox_event (id) WHER
 -- every writer. NULL bounds are open (daterange). Deleting an operation drops
 -- its episodes, so its meters are free to join another one; the dossier
 -- history stays in the annexe.
--- See database_script/2026-10-29_regulatory_link_status.sql and
--- 2026-10-30_regulatory_status_withdrawn.sql.
+-- A pending episode (2, 3) has no bounds, except when the meter has another
+-- tracked episode (2 to 5): it then carries the days it asks for, from the
+-- entry's own day to the day before the meter's next move, so that the two
+-- do not overlap. Its valid_from is a requested day, not an authorisation.
+-- See database_script/2026-10-29_regulatory_link_status.sql,
+-- 2026-10-30_regulatory_status_withdrawn.sql and
+-- 2026-12-24_regulatory_episode_no.sql.
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 CREATE TABLE IF NOT EXISTS regulatory_link_status (
@@ -763,6 +796,7 @@ CREATE TABLE IF NOT EXISTS regulatory_link_status (
     subject_type         SMALLINT NOT NULL CHECK (subject_type IN (1, 2)),
     subject_ref          VARCHAR(64) NOT NULL,
     id_dossier_origin    BIGINT NOT NULL,
+    episode_no           SMALLINT NOT NULL DEFAULT 1,
     regulatory_status    SMALLINT NOT NULL,
     valid_from           DATE,
     valid_to             DATE,
@@ -770,7 +804,8 @@ CREATE TABLE IF NOT EXISTS regulatory_link_status (
     created_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at           TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT ck_regulatory_link_status_code CHECK (regulatory_status BETWEEN 1 AND 9),
-    CONSTRAINT uq_regulatory_link_episode UNIQUE (id_dossier_origin, subject_type, subject_ref),
+    CONSTRAINT ck_regulatory_link_episode_no CHECK (episode_no >= 1),
+    CONSTRAINT uq_regulatory_link_episode UNIQUE (id_dossier_origin, subject_type, subject_ref, episode_no),
     CONSTRAINT ck_regulatory_link_validity CHECK (valid_from IS NULL OR valid_to IS NULL OR valid_from <= valid_to),
     CONSTRAINT ex_regulatory_link_one_operation EXCLUDE USING gist (
         subject_ref WITH =,
@@ -782,8 +817,12 @@ DROP TRIGGER IF EXISTS update_regulatory_link_status_modtime ON regulatory_link_
 CREATE TRIGGER update_regulatory_link_status_modtime BEFORE UPDATE ON regulatory_link_status FOR EACH ROW EXECUTE PROCEDURE update_changetimestamp_column();
 
 -- One status for a meter in an operation: an episode written ACTIVE turns the
--- meter's waiting rows of that operation ACTIVE from valid_from. See
--- database_script/2026-11-01_regulatory_meter_alignment.sql.
+-- meter's waiting rows of that operation ACTIVE from valid_from, for the STAY
+-- the episode is about only: the rows that follow one another without a day out
+-- of the operation, from the first that reaches valid_from. An episode with no
+-- valid_to (its exit is still in a draft) says nothing of a later comeback. See
+-- database_script/2026-11-01_regulatory_meter_alignment.sql, and
+-- 2026-12-24_regulatory_episode_no.sql for the stay.
 CREATE OR REPLACE FUNCTION meter_data_split(p_id INT, p_at DATE) RETURNS INT
 LANGUAGE plpgsql
 SET search_path = public, pg_temp
@@ -819,19 +858,22 @@ AS $$
 DECLARE
     r        RECORD;
     v_target INT;
+    v_next   DATE;  -- the day the next row of the same stay starts on
 BEGIN
     FOR r IN
-        SELECT id, start_date, end_date
+        SELECT id, start_date, end_date, status
           FROM meter_data
          WHERE id_community = NEW.id_community
            AND id_sharing_operation = NEW.id_sharing_operation
            AND ean = NEW.subject_ref
-           AND status IN (3, 4)
            AND (end_date IS NULL OR end_date >= NEW.valid_from)
            AND (NEW.valid_to IS NULL OR start_date <= NEW.valid_to)
          ORDER BY start_date
          FOR UPDATE
     LOOP
+        EXIT WHEN r.start_date <> v_next;  -- out in between: another stay (never on the first row, v_next is NULL)
+        v_next := r.end_date + 1;
+        CONTINUE WHEN r.status NOT IN (3, 4);
         v_target := r.id;
         IF r.start_date < NEW.valid_from THEN
             v_target := meter_data_split(r.id, NEW.valid_from);

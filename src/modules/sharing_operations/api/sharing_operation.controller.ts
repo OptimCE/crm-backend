@@ -165,7 +165,12 @@ export class SharingOperationController {
    * @param _next - Express next middleware.
    */
   @sharing_operationControllerTraceDecorator.traceSpan("createSharingOperation", { url: "/sharing_operations/", method: "post" })
-  @InvalidateCache([cachePattern("sharing-op:list", "community"), cachePattern("communities:public-sharing-operations", "none")])
+  @InvalidateCache([
+    cachePattern("sharing-op:list", "community"),
+    cachePattern("communities:public-sharing-operations", "none"),
+    // The public map draws the communes of public operations: a territory change moves it.
+    cachePattern("communities:map", "none"),
+  ])
   async createSharingOperation(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const new_sharing_operations = await validateDto(CreateSharingOperationDTO, req.body);
     await this.sharing_operationService.createSharingOperation(new_sharing_operations);
@@ -184,6 +189,7 @@ export class SharingOperationController {
     cachePattern("sharing-op:list", "community"),
     cachePattern("sharing-op:detail", "community"),
     cachePattern("communities:public-sharing-operations", "none"),
+    cachePattern("communities:map", "none"),
   ])
   async updateMunicipalities(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const dto = await validateDto(UpdateSharingOperationMunicipalitiesDTO, {
@@ -206,6 +212,7 @@ export class SharingOperationController {
     cachePattern("sharing-op:list", "community"),
     cachePattern("sharing-op:detail", "community"),
     cachePattern("communities:public-sharing-operations", "none"),
+    cachePattern("communities:map", "none"),
   ])
   async updateSharingOperation(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const dto = await validateDto(UpdateSharingOperationDTO, req.body);
@@ -236,7 +243,14 @@ export class SharingOperationController {
    * @param _next - Express next middleware.
    */
   @sharing_operationControllerTraceDecorator.traceSpan("addMeterToSharing", { url: "/sharing_operations/meter", method: "post" })
-  @InvalidateCache([cachePattern("sharing-op:meters", "community"), cachePattern("sharing-op:detail", "community")])
+  @InvalidateCache([
+    cachePattern("sharing-op:meters", "community"),
+    cachePattern("sharing-op:detail", "community"),
+    // The meter's own page and list show its operation and status.
+    cachePattern("meters:detail", "community"),
+    cachePattern("meters:list", "community"),
+    cachePattern("meters:map", "community"),
+  ])
   async addMeterToSharing(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const new_meters_to_operation = await validateDto(AddMeterToSharingOperationDTO, req.body);
     await this.sharing_operationService.addMeterToSharing(new_meters_to_operation);
@@ -264,6 +278,24 @@ export class SharingOperationController {
   }
 
   /**
+   * Turns one to three consumption files into the canonical CSV of the key services. Writes nothing.
+   * @param req - Express request object. Files: `files` (multipart/form-data).
+   * @param res - Express response object. Returns the CSV.
+   * @param _next - Express next middleware.
+   */
+  @sharing_operationControllerTraceDecorator.traceSpan("normalizeConsumptions", {
+    url: "/sharing_operations/consumptions/normalize",
+    method: "post",
+  })
+  async normalizeConsumptions(req: Request, res: Response, _next: NextFunction): Promise<void> {
+    // Not through validateDto: class-transformer copies every Buffer it is given,
+    // up to 50 MB here. receiveConsumptionFiles has checked the files already.
+    const csv = this.sharing_operationService.normalizeConsumptionFiles(req.files as Express.Multer.File[]);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.status(200).send(csv);
+  }
+
+  /**
    * Updates the status of a key in a sharing operation (e.g. approve/reject).
    * @param req - Express request object. Body: PatchKeyToSharingOperationDTO.
    * @param res - Express response object. Returns success message.
@@ -285,7 +317,14 @@ export class SharingOperationController {
    * @param _next - Express next middleware.
    */
   @sharing_operationControllerTraceDecorator.traceSpan("patchMeterStatus", { url: "/sharing_operations/meter", method: "patch" })
-  @InvalidateCache([cachePattern("sharing-op:meters", "community"), cachePattern("sharing-op:detail", "community")])
+  @InvalidateCache([
+    cachePattern("sharing-op:meters", "community"),
+    cachePattern("sharing-op:detail", "community"),
+    // The meter's own page and list show its operation and status.
+    cachePattern("meters:detail", "community"),
+    cachePattern("meters:list", "community"),
+    cachePattern("meters:map", "community"),
+  ])
   async patchMeterStatus(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const patched_meter_status = await validateDto(PatchMeterToSharingOperationDTO, req.body);
     await this.sharing_operationService.patchMeterStatus(patched_meter_status);
@@ -304,6 +343,7 @@ export class SharingOperationController {
     cachePattern("sharing-op:list", "community"),
     cachePattern("sharing-op:detail", "community"),
     cachePattern("communities:public-sharing-operations", "none"),
+    cachePattern("communities:map", "none"),
   ])
   async patchVisibility(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const dto = await validateDto(PatchSharingOperationVisibilityDTO, req.body);
@@ -326,6 +366,11 @@ export class SharingOperationController {
     cachePattern("sharing-op:keys", "community"),
     cachePattern("sharing-op:consumptions", "community"),
     cachePattern("communities:public-sharing-operations", "none"),
+    cachePattern("communities:map", "none"),
+    // Its meters leave it: their own page and list show the operation.
+    cachePattern("meters:detail", "community"),
+    cachePattern("meters:list", "community"),
+    cachePattern("meters:map", "community"),
   ])
   async deleteSharingOperation(req: Request, res: Response, _next: NextFunction): Promise<void> {
     await this.sharing_operationService.deleteSharingOperation(+req.params.id);
@@ -340,7 +385,14 @@ export class SharingOperationController {
    * @param _next - Express next middleware.
    */
   @sharing_operationControllerTraceDecorator.traceSpan("deleteMeterFromSharingOperation", { url: "/sharing_operations/:id/meter", method: "delete" })
-  @InvalidateCache([cachePattern("sharing-op:meters", "community"), cachePattern("sharing-op:detail", "community")])
+  @InvalidateCache([
+    cachePattern("sharing-op:meters", "community"),
+    cachePattern("sharing-op:detail", "community"),
+    // The meter's own page and list show its operation and status.
+    cachePattern("meters:detail", "community"),
+    cachePattern("meters:list", "community"),
+    cachePattern("meters:map", "community"),
+  ])
   async deleteMeterFromSharingOperation(req: Request, res: Response, _next: NextFunction): Promise<void> {
     const removed_meter_status = await validateDto(RemoveMeterFromSharingOperationDTO, req.body);
     await this.sharing_operationService.deleteMeterFromSharingOperation(removed_meter_status);

@@ -5,7 +5,7 @@
  * types mirror them for the compiler and are checked against them at runtime (schemas.ts).
  */
 
-export const EXPORT_SCHEMA_VERSION = "1.0";
+export const EXPORT_SCHEMA_VERSION = "1.1";
 export const EXPORT_SCHEMA_MAJOR = 1;
 
 export const EXPORTS_STREAM = "EXPORTS";

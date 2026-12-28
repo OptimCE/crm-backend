@@ -110,6 +110,13 @@ export interface ISharingOperationService {
   addConsumptionDataToSharing(upload_consumption_data: AddConsumptionDataDTO): Promise<void>;
 
   /**
+   * Turns consumption files into the canonical CSV of the key services. Writes nothing.
+   * @param files - One to three uploaded files.
+   * @returns The CSV.
+   */
+  normalizeConsumptionFiles(files: Express.Multer.File[]): string;
+
+  /**
    * Updates key status (approve/reject).
    * @param patched_key_status - DTO with key status updates.
    */

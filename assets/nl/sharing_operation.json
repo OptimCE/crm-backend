@@ -1,8 +1,35 @@
 {
   "add_consumption_data": {
-    "ean_cell_not_text": "De EAN-rij van het bestand is opgeslagen als getallen, waardoor Excel de laatste cijfers van de EAN's al heeft afgerond. Er is niets geïmporteerd: voer de EAN's in als tekst en upload het bestand opnieuw",
+    "ean_cell_not_text": "De EAN's van het bestand zijn opgeslagen als getallen, waardoor Excel hun laatste cijfers al heeft afgerond. Er is niets geïmporteerd: upload het originele bestand zonder het in Excel op te slaan, of voer de EAN's in als tekst",
     "database_add": "Er is een fout opgetreden bij het toevoegen van de verbruiksgegevens aan de database",
-    "no_meter_authorized": "Geen geldige meter gevonden"
+    "no_meter_authorized": "Geen geldige meter gevonden",
+    "unknown_file_format": "Onbekend bestandsformaat. Upload de RESA-werkmap (.xlsx) of een van de twee ORES-bestanden (verbruik of productie, als .csv of .xlsx)",
+    "missing_columns": "Er ontbreken kolommen in het ORES-bestand: {{- value}}. Er is niets geïmporteerd",
+    "decimal_unrecoverable": "Regel {{value}}, kolom „{{- field}}”: Excel heeft het decimaalteken van dit getal verwijderd en de waarde kan niet met zekerheid worden hersteld. Er is niets geïmporteerd: upload het originele CSV-bestand dat u van ORES hebt ontvangen",
+    "inconsistent_values": "Regel {{value}}, kolom „{{- field}}”: de waarden van het bestand kloppen niet met elkaar. Er is niets geïmporteerd",
+    "duplicate_row": "Regel {{value}}: dezelfde regel (EAN, kwartier en iteratie) komt twee keer voor in het bestand. Er is niets geïmporteerd",
+    "invalid_number": "Regel {{value}}, kolom „{{- field}}”: de waarde is leeg of geen getal. Er is niets geïmporteerd",
+    "invalid_timestamp": "Regel {{value}}, kolom „{{- field}}”: het tijdstip is onleesbaar of valt niet op een kwartier. Er is niets geïmporteerd"
+  },
+  "normalize_consumptions": {
+    "ean_cell_not_text": "De EAN's van {{- value}} zijn als getallen opgeslagen: Excel heeft de laatste cijfers dus al afgerond. Gebruik het oorspronkelijke bestand zonder het in Excel op te slaan, of voer de EAN's in als tekst",
+    "unknown_file_format": "Het formaat van {{- value}} wordt niet herkend. Het bestand kan de werkmap van RESA zijn, een van de bestanden van ORES, of een tabel met één rij per kwartier en één kolom per reeks (.csv of .xlsx)",
+    "missing_columns": "Er ontbreken kolommen in het ORES-bestand: {{- value}}",
+    "decimal_unrecoverable": "Regel {{- value}}, kolom “{{- field}}”: Excel heeft het decimaalteken van dit getal verwijderd en de waarde kan niet met zekerheid worden hersteld. Gebruik het oorspronkelijke CSV-bestand van ORES",
+    "inconsistent_values": "Regel {{- value}}, kolom “{{- field}}”: de waarden van het bestand kloppen niet met elkaar",
+    "duplicate_row": "Regel {{- value}}: dit kwartier komt al voor in het bestand",
+    "invalid_number": "Regel {{- value}}, kolom “{{- field}}”: de waarde is leeg of geen getal",
+    "ambiguous_number": "Regel {{- value}}, kolom “{{- field}}”: dit getal kan op twee manieren gelezen worden, omdat het bestand andere decimalen met het andere teken schrijft. Gebruik overal hetzelfde decimaalteken",
+    "invalid_timestamp": "Regel {{- value}}, kolom “{{- field}}”: de datum is onleesbaar of valt niet op een kwartier",
+    "files_too_big": "De bestanden zijn te groot: in totaal maximaal 50 MB",
+    "file_count": "Verstuur één tot drie verbruiksbestanden",
+    "different_periods": "De bestanden moeten exact dezelfde periode beslaan ({{- value}})",
+    "duplicate_series": "Dezelfde reeks komt twee keer voor: {{- value}}. Verstuur elk bestand maar één keer en geef elke kolom een eigen naam",
+    "no_usable_series": "Er is geen verbruiks- of injectiereeks gevonden in {{- value}}",
+    "wrong_step": "Het bestand moet één rij per kwartier hebben. Minuten gevonden tussen twee rijen: {{- value}}",
+    "too_many_missing": "Meer dan 5% van de kwartieren ontbreekt in het bestand, vanaf {{- field}}. Aantal ontbrekende: {{- value}}",
+    "too_many_cells": "De bestanden bevatten meer dan 5 miljoen waarden. Verkort de periode of verstuur minder kolommen",
+    "workbook_too_large": "{{- value}} is te groot om als Excel-werkmap te worden gelezen (maximaal ongeveer 2 miljoen waarden). Sla het op als CSV"
   },
   "parse_excel_data": {
     "invalid_date_format": "Een datum in het bestand heeft een ongeldig formaat"
@@ -15,7 +42,8 @@
   "add_meter_to_sharing": {
     "sharing_operation_not_found": "De deeloperatie kon niet worden gevonden",
     "meters_invalid": "Een of meer meters behoren niet tot de gemeenschap",
-    "database_add": "Er is een fout opgetreden bij het toevoegen van de meter aan de deeloperatie in de database"
+    "database_add": "Er is een fout opgetreden bij het toevoegen van de meter aan de deeloperatie in de database",
+    "authorised_not_yet": "Een meter kan alleen op een datum in het verleden of vandaag als al toegelaten worden aangegeven"
   },
   "create_sharing_operation": {
     "unknown_municipality": "Een of meer gemeenten zijn onbekend",
@@ -51,6 +79,11 @@
     "meter_not_part_of_sharing": "De meter maakt momenteel geen deel uit van de deeloperatie",
     "database_add": "Er is een fout opgetreden bij het bijwerken van de meterinformatie in de database"
   },
+  "territory": {
+    "building_single_municipality": "Een deling binnen een gebouw dekt slechts één gemeente",
+    "proximity_basis_required": "Een CER dekt slechts één gemeente, tenzij de regelgeving een grond biedt: geef aan of de deelnemers stroomafwaarts van hetzelfde hoogspanningsstation liggen, of een installatie over meerdere gemeenten loopt, of een windturbine op minder dan 9 km van een aangrenzende gemeente staat",
+    "districts_unknown_municipality": "Er zijn wijken opgegeven voor een gemeente die de operatie niet dekt"
+  },
   "get_sharing_operation_consumption": {
     "no_consumption_found": "Geen verbruik gevonden tussen deze twee datums"
   },
@@ -76,14 +109,19 @@
     "wrong_type": {
       "sharing_operation_type": "Het veld '{{field}}' moet van het type 'SharingOperationType' zijn",
       "sharing_key_status": "Het veld '{{field}}' moet van het type 'SharingKeyStatus' zijn",
-      "meter_data_status": "Het veld '{{field}}' moet van het type 'MeterDataStatus' zijn"
+      "meter_data_status": "Het veld '{{field}}' moet van het type 'MeterDataStatus' zijn",
+      "proximity_basis": "Het veld '{{field}}' moet van het type 'ProximityBasis' zijn"
     },
     "add_consumption_data": {
-      "file_too_big": "Het bestand is te groot (maximaal 5 MB)",
+      "file_too_big": "Het bestand is te groot (maximaal 50 MB)",
       "has_mime_type": "Het bestand moet een CSV- of Excel-bestand zijn"
     },
     "patch_meter_to_sharing_operation": {
       "status_out_of_range": "De waarde van het veld '{{field}}' moet 1, 3 of 4 zijn"
+    },
+    "territory": {
+      "district_too_long": "Een wijknaam mag niet langer zijn dan 100 tekens",
+      "too_many_districts": "Een gemeente kan niet meer dan 20 wijken hebben"
     }
   }
 }

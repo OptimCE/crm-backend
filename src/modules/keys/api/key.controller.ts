@@ -4,7 +4,7 @@ import TraceDecorator from "../../../shared/monitor/traceDecorator.js";
 import config from "config";
 import type { IKeyService } from "../domain/i-key.service.js";
 import { validateDto } from "../../../shared/utils/dto.validator.js";
-import { CreateKeyDTO, KeyDTO, KeyPartialDTO, KeyPartialQuery, UpdateKeyDTO } from "./key.dtos.js";
+import { CreateKeyDTO, EvaluateKeysDTO, KeyConformityDTO, KeyDTO, KeyPartialDTO, KeyPartialQuery, KeyRulesDTO, UpdateKeyDTO } from "./key.dtos.js";
 import { ApiResponse, ApiResponsePaginated } from "../../../shared/dtos/ApiResponses.js";
 import { SUCCESS } from "../../../shared/errors/errors.js";
 import logger from "../../../shared/monitor/logger.js";
@@ -38,6 +38,33 @@ export class KeyController {
     const [result, pagination] = await this.keyService.getPartialKeyList(queryObject);
     logger.info("Key list successfully retrieved");
     res.status(200).json(new ApiResponsePaginated<KeyPartialDTO[]>(result, pagination, SUCCESS));
+  }
+
+  /**
+   * What the community's regulator allows in a key.
+   * @param _req - Express request object.
+   * @param res - Express response object. Returns KeyRulesDTO.
+   * @param _next - Express next middleware.
+   */
+  @keyControllerTraceDecorator.traceSpan("getKeyRules", { url: "/keys/conformity/rules", method: "get" })
+  async getKeyRules(_req: Request, res: Response, _next: NextFunction): Promise<void> {
+    const result = await this.keyService.getKeyRules();
+    logger.info("Key rules successfully retrieved");
+    res.status(200).json(new ApiResponse<KeyRulesDTO>(result, SUCCESS));
+  }
+
+  /**
+   * Evaluates keys against the rules of the community's regulator, without saving anything.
+   * @param req - Express request object. Body: EvaluateKeysDTO.
+   * @param res - Express response object. Returns one KeyConformityDTO per key, in order.
+   * @param _next - Express next middleware.
+   */
+  @keyControllerTraceDecorator.traceSpan("evaluateKeys", { url: "/keys/conformity", method: "post" })
+  async evaluateKeys(req: Request, res: Response, _next: NextFunction): Promise<void> {
+    const { keys } = await validateDto(EvaluateKeysDTO, req.body);
+    const result = await this.keyService.evaluateKeys(keys);
+    logger.info("Keys successfully evaluated");
+    res.status(200).json(new ApiResponse<KeyConformityDTO[]>(result, SUCCESS));
   }
 
   /**

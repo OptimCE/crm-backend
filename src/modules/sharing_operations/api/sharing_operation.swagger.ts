@@ -226,6 +226,18 @@ export const SharingOperationResponses = {
       },
     },
   },
+  SharingOperationNormalizeConsumptionsSuccess: {
+    description:
+      "The canonical CSV, UTF-8: one comment line, a header, then one row per quarter-hour. `timestamp` is the start of the quarter-hour (ISO 8601, UTC), empty when the files have no dates. Columns, in kWh: `consumption:<EAN>` (what a meter draws), `injection:<EAN>` (what it injects), `series:<label>` (a column of a generic table). The comment also counts, when there are any, the readings missing from the files and written as 0 (`filled_cells`) and the columns of a RESA workbook left out because they name no EAN (`columns_without_ean`).",
+    // Not JSON, so that the gateway streams it: decoding it would take about ten times its size in memory.
+    content: {
+      "text/csv": {
+        schema: { type: "string" },
+        example:
+          "#optimce-consumption-v1;format=resa;restored_cells=0\ntimestamp,consumption:541448200000000001,injection:541448200000000001\n2025-03-01T00:00:00Z,0.125,0\n",
+      },
+    },
+  },
   SharingOperationPatchKeySuccess: {
     description: "Key status successfully patched",
     content: {

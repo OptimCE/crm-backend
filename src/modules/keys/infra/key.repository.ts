@@ -1,6 +1,7 @@
 import type { IKeyRepository } from "../domain/i-key.repository.js";
 import { CreateConsumerDTO, CreateIterationDTO, CreateKeyDTO, KeyPartialQuery } from "../api/key.dtos.js";
 import { AllocationKey, Consumer, Iteration } from "../domain/key.models.js";
+import { Community } from "../../communities/domain/community.models.js";
 import { inject, injectable } from "inversify";
 import { DeleteResult, type QueryRunner } from "typeorm";
 import { AppDataSource } from "../../../shared/database/database.connector.js";
@@ -39,9 +40,19 @@ export class KeyRepository implements IKeyRepository {
       apply: (qb, direction) => qb.addOrderBy("key.name", direction),
     },
   ];
+  async getCommunityRegulator(query_runner?: QueryRunner): Promise<string | null> {
+    const manager = query_runner ? query_runner.manager : this.dataSource.manager;
+    const id = await this.authContext.getInternalCommunityId(query_runner);
+    const community = await manager.findOne(Community, { select: { id: true, regulator: true }, where: { id } });
+    return community?.regulator ?? null;
+  }
+
   getPartialKeyList(queryDto: KeyPartialQuery, query_runner?: QueryRunner): Promise<[AllocationKey[], number]> {
     const manager = query_runner ? query_runner.manager : this.dataSource.manager;
-    let qb = manager.createQueryBuilder(AllocationKey, "key");
+    let qb = manager
+      .createQueryBuilder(AllocationKey, "key")
+      .leftJoinAndSelect("key.iterations", "iteration")
+      .leftJoinAndSelect("iteration.consumers", "consumer");
     withCommunityScope(qb, "key");
     qb = applyFilters(this.keyPartialFilters, qb, queryDto);
 

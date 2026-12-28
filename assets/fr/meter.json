@@ -21,10 +21,25 @@
     "status_follows_procedure": "Le statut de ce compteur suit sa démarche administrative : il change quand la démarche avance (prise d'effet, refus), pas à la main"
   },
   "add_meter_data": {
-    "conflict_config_already_existing": "Des données compteurs existe déjà pour cette période",
+    "conflict_config_already_existing": "Une configuration de ce compteur débute déjà le {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}. Choisissez une date plus tardive ; si cette configuration est à venir, vous pouvez aussi la modifier ou la supprimer",
     "meter_not_found": "Compteur introuvable",
     "member_not_found": "Membre introuvable",
     "sharing_operation_not_found": "Opération de partage introuvable"
+  },
+  "future_meter_data": {
+    "not_future": "Cet enregistrement a déjà débuté : seule sa date de début peut être corrigée",
+    "started_not_in_future": "Cet enregistrement a déjà débuté : sa date de début ne peut pas être postérieure à aujourd'hui",
+    "start_not_after_previous": "La date de début doit être postérieure au {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, début de l'enregistrement précédent",
+    "start_not_before_next": "La date de début doit être antérieure au {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, début de l'enregistrement suivant",
+    "end_before_start": "La date de fin ne peut pas précéder la date de début, le {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}",
+    "end_overlaps_next": "L'enregistrement doit se terminer avant le {{value, datetime(day: numeric; month: long; year: numeric; timeZone: UTC)}}, début de l'enregistrement suivant",
+    "only_record": "C'est le seul enregistrement de ce compteur : il peut être modifié, pas supprimé. Pour retirer le compteur, supprimez le compteur lui-même"
+  },
+  "complete_meter_data": {
+    "already_filled": "Le champ « {{field}} » de ce compteur est déjà rempli. Compléter ne remplit que les champs vides : pour changer une valeur, modifiez le compteur ou enregistrez un changement daté",
+    "dated_field": "Le titulaire et l'opération de partage ne se complètent pas : ils changent à une date, par une mise à jour des données du compteur",
+    "nothing_to_complete": "Aucun champ à compléter n'a été envoyé",
+    "no_reference_record": "Ce compteur n'a aucun enregistrement en cours ou à venir : ses données datées ne peuvent pas être complétées"
   },
   "get_meter": {
     "meter_not_found": "Compteur introuvable"
@@ -33,6 +48,8 @@
     "database_update": "Une erreur est survenue lors de la mise à jour des données compteurs dans la base de données"
   },
   "validation": {
+    "power_positive": "La puissance d'un champ complété doit être supérieure à 0",
+    "power_not_negative": "Une puissance ne peut pas être négative",
     "create_meter": {
       "phase_number_min_1": "Le nombre de phases doit être d'au moins 1",
       "ean_format": "L'EAN doit comporter exactement 18 chiffres"

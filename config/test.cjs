@@ -6,6 +6,9 @@ module.exports = {
     // Self-contained fixture so unit/functional tests don't depend on monorepo layout.
     config_path: process.env.REGULATORS_CONFIG_PATH || path.resolve(__dirname, "..", "tests", "fixtures", "regulators.json"),
   },
+  key_rules: {
+    config_path: process.env.KEY_RULES_CONFIG_PATH || path.resolve(__dirname, "..", "tests", "fixtures", "key-rules.json"),
+  },
   allowed_origin: process.env.ALLOWED_ORIGIN || "http://localhost:5000",
   server: {
     host: process.env.SERVER_HOST || "localhost",
